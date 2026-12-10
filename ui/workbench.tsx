@@ -1,0 +1,39 @@
+import React,{useEffect,useMemo,useState} from 'react';
+import {ArrowDownUp,Search,RefreshCw} from 'lucide-react';
+import {api,money} from './lib';
+
+export const ddmmyyyy=(d?:string|null)=>{if(!d)return '—';const s=String(d).slice(0,10);const m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:s};
+export const stamp=(d?:string|null)=>d?ddmmyyyy(d)+(String(d).length>10?' '+String(d).slice(11,16):''):'—';
+export const inr=(v:any)=>v===null||v===undefined||v===''?'—':money(v);
+
+const tone:Record<string,string>={Connected:'good',Succeeded:'good',Approved:'good',Confirmed:'good',Verified:'good',Mapped:'good',Current:'good',Settled:'good','Fully allocated':'good',Paid:'good',
+ 'Coordinator confirmed':'blue',Submitted:'blue',Synchronizing:'blue',Running:'blue',Queued:'blue','Cached data available':'blue','Partially allocated':'blue',
+ Draft:'grey','Not tested':'grey','Not configured':'grey',Superseded:'grey',Revised:'grey',Retired:'grey',
+ Proposed:'amber','Pending confirmation':'amber','Needs review':'amber',Unverified:'amber',Unallocated:'amber','Partially failed':'amber','Last synchronization failed':'red',
+ Failed:'red',Rejected:'red',Missing:'red',Unmapped:'red'};
+export function Pill({v}:{v:any}){const text=String(v??'—');const key=Object.keys(tone).find(k=>text===k||text.startsWith(k+':')||(k==='Unmapped'&&text.startsWith('Unmapped'))||(k==='Failed'&&text.startsWith('Overdue')));return <span className={'pill '+(key?tone[key]:text.startsWith('Overdue')?'red':'grey')}>{text}</span>}
+
+export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()=>Promise<void>]{
+ const [data,setData]=useState<T|null>(null),[error,setError]=useState('');
+ const load=async()=>{if(!path)return;try{setError('');setData(await api(path))}catch(e:any){setError(e.message)}};
+ useEffect(()=>{load()},[path,...deps]);
+ return [data,error,load];
+}
+
+export type Col={key:string,label:string,render?:(row:any)=>any,num?:boolean,money?:boolean,date?:boolean,cls?:(row:any)=>string};
+export function DataTable({rows,cols,empty='No records',onRow,search=true,initialSort,pageSize=200,toolbar}:{rows:any[],cols:Col[],empty?:string,onRow?:(r:any)=>void,search?:boolean,initialSort?:string,pageSize?:number,toolbar?:any}){
+ const [q,Q]=useState(''),[sort,S]=useState<string>(initialSort||''),[dir,D]=useState(1),[limit,L]=useState(pageSize);
+ const shown=useMemo(()=>{let out=rows||[];if(q){const t=q.toLowerCase();out=out.filter(r=>cols.some(c=>String(r[c.key]??'').toLowerCase().includes(t)))}
+  if(sort){const c=cols.find(x=>x.key===sort);out=[...out].sort((a,b)=>{let x=a[sort],y=b[sort];if(c?.num||c?.money){x=Number(x??-Infinity);y=Number(y??-Infinity)}else{x=String(x??'');y=String(y??'')}return (x<y?-1:x>y?1:0)*dir})}return out},[rows,q,sort,dir]);
+ return <div>{(search||toolbar)&&<div className="dt-toolbar">{search&&<label className="dt-search"><Search size={14}/><input value={q} onChange={e=>Q(e.target.value)} placeholder="Search, filter…" aria-label="Search table"/></label>}<span className="muted small">{shown.length} of {rows?.length||0}</span>{toolbar}</div>}
+ {shown.length?<div className="dt-wrap"><table className="dt"><thead><tr>{cols.map(c=><th key={c.key} className={c.num||c.money?'num':''}><button className="dt-sort" onClick={()=>{if(sort===c.key)D(-dir);else{S(c.key);D(1)}}}>{c.label}{sort===c.key?(dir>0?' ▲':' ▼'):<ArrowDownUp size={11}/>}</button></th>)}</tr></thead>
+ <tbody>{shown.slice(0,limit).map((r,i)=><tr key={r.id??i} onClick={onRow?()=>onRow(r):undefined} className={onRow?'clickable':''}>{cols.map(c=><td key={c.key} className={[c.num||c.money?'num':'',c.cls?c.cls(r):''].join(' ')}>{c.render?c.render(r):c.money?inr(r[c.key]):c.date?ddmmyyyy(r[c.key]):(r[c.key]??'—')}</td>)}</tr>)}</tbody></table>
+ {shown.length>limit&&<button className="soft small" onClick={()=>L(limit+pageSize)}>Show more</button>}</div>:<p className="muted pad">{empty}</p>}</div>
+}
+
+export function Section({title,sub,actions,children}:any){return <section className="panel wb-section"><header className="wb-head"><div><h2>{title}</h2>{sub&&<p className="muted">{sub}</p>}</div><div className="row gap">{actions}</div></header><div className="wb-body">{children}</div></section>}
+export function Note({kind='info',children}:any){return <p className={'wb-note '+kind}>{children}</p>}
+export function ErrorText({e}:{e:string}){return e?<p className="error" role="alert">{e}</p>:null}
+export function Busy({run,label,cls='primary',disabled=false,confirm}:{run:()=>Promise<any>,label:string,cls?:string,disabled?:boolean,confirm?:string}){const [b,B]=useState(false),[e,E]=useState('');return <span className="busywrap"><button className={cls} disabled={b||disabled} onClick={async()=>{if(confirm&&!window.confirm(confirm))return;B(true);E('');try{await run()}catch(x:any){E(x.message)}finally{B(false)}}}>{b?'Working…':label}</button>{e&&<small className="error inline" role="alert">{e}</small>}</span>}
+export function Reload({load}:{load:()=>any}){return <button className="soft small" onClick={load}><RefreshCw size={14}/>Refresh</button>}
+export function L({label,children,wide=false}:any){return <label className={'field'+(wide?' full':'')}><span>{label}</span>{children}</label>}

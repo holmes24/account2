@@ -1,0 +1,22 @@
+{
+  "name": "fieldledger-local",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild ui/main.tsx --bundle --minify --outfile=static/app.js",
+    "test:browser": "playwright test",
+    "devtools": "chrome-devtools-mcp --isolated --no-usage-statistics"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "chrome-devtools-mcp": "^1.15.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

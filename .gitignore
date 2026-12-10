@@ -1,0 +1,30 @@
+.venv/
+node_modules/
+__pycache__/
+*.py[cod]
+data/
+outputs/
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+secrets/
+.uv-cache/
+.publish-checkout/
+wage-test-samples/
+screenshots-accountant-review/
+
+# Shared test-data snapshot (restored by "Restore data snapshot.cmd")
+!data-snapshot/accounts.sqlite3
+.venv-ocr/
+test-results/
+playwright-report/
+
+# Local data backups and SQLite side files
+data-before-restore-*/
+*.sqlite3-shm
+*.sqlite3-wal

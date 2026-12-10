@@ -1,0 +1,152 @@
+/* First-time-user layout fixes (2026-12-04): footer spacing, readable history cells,
+   Approvals/Payments hubs, Help guide, wider bill dialog and phone layouts. */
+.footline{padding-left:clamp(22px,3.4vw,62px);padding-right:clamp(22px,3.4vw,62px);margin-left:0;margin-right:0;max-width:none;border-top:0}
+.linklike{background:none;border:0;padding:0;color:#245e39;font:inherit;font-weight:560;cursor:pointer;display:inline-flex;align-items:center;gap:3px;text-align:left}
+.linklike:hover{text-decoration:underline}
+.exlist .linklike{color:inherit;font-weight:400}
+.wrapcell{white-space:normal;display:block;min-width:260px;max-width:640px;line-height:1.45}
+.subhead{font-size:.98rem;margin:22px 2px 10px;color:#30483b}
+.kpis.three{grid-template-columns:repeat(3,minmax(0,1fr));padding:4px 0 12px}
+/* Wide dialogs (bill entry, sheets) get more room on laptop screens */
+.dialog.wide{width:min(96vw,1240px)}
+/* Help: getting started */
+.guideFlow{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;padding:16px 20px 20px}
+.guideCol{display:grid;gap:8px;align-content:start}
+.guideHead b{display:block;font-size:.95rem}.guideHead small{color:#6b796e;font-size:.78rem}
+.guideStep{display:grid;gap:4px;text-align:left;border:1px solid #dce5d9;background:#fbfcfa;border-radius:9px;padding:10px 12px;color:#233829}
+.guideStep:hover{background:#f1f7ee;border-color:#b9d3b6}
+.guideStep b{font-size:.88rem}.guideStep small{font-size:.8rem;color:#5f6f64;line-height:1.4}.guideStep .linklike{font-size:.78rem;margin-top:2px}
+.guideTwo{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+.guideList{margin:0;display:grid;gap:10px}.guideList div{display:grid;grid-template-columns:170px 1fr;gap:10px;font-size:.86rem}
+.guideList dt{font-weight:600;color:#30483b}.guideList dd{margin:0;color:#56685c;line-height:1.45}
+/* Supervisor list: keep names and periods on one or two lines */
+.wb-body table.dt td small{white-space:normal}
+@media(max-width:900px){.guideTwo{grid-template-columns:1fr}}
+@media(max-width:650px){
+ .wb-head{flex-direction:column;align-items:stretch}
+ .wb-head>.row{flex-wrap:wrap;justify-content:flex-start}
+ .wb-head input{width:100%}
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+ .kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .kpi b{font-size:1.15rem}
+ .guideList div{grid-template-columns:1fr;gap:2px}
+ .dialog.wide{width:100%}
+ /* Bill lines become one card per line, every category with its own label, so Km / Qty / Less are never off-screen */
+ .fs-grid thead{display:none}
+ .fs-grid,.fs-grid tbody,.fs-grid tfoot{display:block;width:100%}
+ .fs-grid tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;border:1px solid #dce5d9;border-radius:9px;padding:10px;margin-bottom:10px;background:#fff}
+ .fs-grid td{display:block;border:0;padding:0!important;min-width:0}
+ .fs-grid td[data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:600;color:#56685c;margin-bottom:3px}
+ .fs-grid td:nth-child(1),.fs-grid td:nth-child(2){grid-column:1/-1}
+ .fs-grid td.fs-empty{display:none}
+ .fs-grid td.fs-remove{grid-column:1/-1;text-align:right}
+ .fs-grid input,.fs-grid td:nth-child(2) input,.fs-grid input[type=date]{min-width:0;width:100%}
+ .fs-grid tfoot tr{background:#f4f8f2}
+ .fs-grid tfoot td:nth-child(2){grid-column:1/-1}
+ .dt-wrap:has(.fs-grid){overflow:visible}
+}
+.cellpreview{flex:1;min-width:0;display:grid;gap:10px;max-height:380px;overflow:auto;border:1px solid #e2e9df;border-radius:8px;padding:10px;background:#fbfcfa}
+.cellpreview b{font-size:.82rem}.cellpreview table{font-size:.78rem}.cellpreview th,.cellpreview td{padding:5px 8px;white-space:nowrap}
+.nowrap{white-space:nowrap}.nowrap small{display:block}
+.fs-who{display:block;min-width:120px;max-width:220px;white-space:normal}.fs-who small{display:block}
+/* Readability (look-and-feel pass): small hint text and table headers were too pale to read on a laptop in daylight */
+.field small{font-size:.74rem;color:#66776c}
+th{color:#53655a}
+.footline{color:#6f7d72}
+.titleRow p,.muted{color:#5a6a61}
+/* Overview: tiles someone has to act on stand out in amber when they are not zero */
+.kpi.urgent{border-color:#efc56b;background:#fff8e6;box-shadow:inset 4px 0 #e0a526}
+.kpi.urgent b{color:#7a4d00}
+.kpi .needs{display:inline-block;margin-left:6px;font-style:normal;font-size:.66rem;font-weight:700;letter-spacing:.03em;color:#7a4d00;background:#fbe3a9;border-radius:10px;padding:1px 6px;vertical-align:1px}
+/* Menu: fit every item on a laptop screen about 800 px tall, without scrolling the menu */
+@media (min-width:651px) and (max-height:900px){
+ .shell>aside{padding-top:14px;padding-bottom:8px}
+ .shell>aside .brand{margin-bottom:12px}
+ .shell>aside nav{gap:1px;margin-bottom:6px}
+ .shell>aside nav button{padding:6px 14px;font-size:.88rem}
+ .shell>aside .navsection{margin-bottom:3px}
+ .shell>aside .profile{margin-top:4px;padding-top:8px}
+}
+.navcount+.navcount{margin-left:4px}
+/* Home: what to do next */
+.nextsteps .todo{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:8px;counter-reset:todo}
+.nextsteps .todo li{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #efc56b;background:#fff8e6;border-radius:9px;padding:10px 12px;font-size:.95rem;counter-increment:todo}
+.nextsteps .todo li span::before{content:counter(todo);display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#7a4d00;color:#fff;font-size:.75rem;font-weight:700;margin-right:10px}
+.nextsteps .alldone{background:#eef6ea;border:1px solid #cfe3c8;border-radius:9px;padding:12px 14px;margin:0 0 14px;color:#2f5a37;font-weight:560}
+.nextsteps .quick{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.navmore{background:none;border:0;cursor:pointer;padding:0;text-align:left;font:inherit;font-size:.68rem;font-weight:700;letter-spacing:.14em;color:#94b0a2}
+.navmore:hover{color:#d6f5ad}
+@media(max-width:650px){.nextsteps .todo li{flex-direction:column;align-items:stretch}}
+/* Bill photos from supervisors: one card per photo, photo on the left, the figures to check on the right */
+.billlist{display:grid;gap:12px}
+.billcard{display:grid;grid-template-columns:150px 1fr;gap:14px;border:1px solid #dce5d9;border-radius:10px;padding:12px;background:#fff}
+.billthumb{border:1px solid #e2e9df;border-radius:8px;padding:0;background:#f6f8f4;height:180px;overflow:hidden;cursor:zoom-in;display:grid;place-items:center}
+.billthumb img{width:100%;height:100%;object-fit:cover}
+.billhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}.billhead small{color:#5a6a61}
+.billfields{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px}
+.billbig img{max-width:100%;max-height:78vh;display:block;margin:auto}.billbig iframe{width:100%;height:78vh;border:0}
+.billdone{margin-top:14px}.billdone summary{cursor:pointer;color:#30483b;font-weight:560;margin-bottom:8px}
+@media(max-width:900px){.billfields{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){.billcard{grid-template-columns:1fr}.billthumb{height:220px}.billfields{grid-template-columns:1fr}}
+
+.financeOverview .wb-head label {display:flex;align-items:center;gap:.6rem;font-weight:600}
+.balanceCards,.paymentInsights {display:grid;gap:1rem;padding:1rem 1.25rem}
+.balanceCards {grid-template-columns:repeat(3,minmax(0,1fr))}
+.balanceCards button {display:grid;text-align:left;align-content:start;gap:.5rem;border:1px solid #cadbd5;background:#f1f6f3;color:#183d34;border-radius:12px;padding:1.1rem;white-space:normal}
+.balanceCards button:first-child {background:#184d43;color:white}
+.balanceCards strong {font-size:clamp(1.45rem,2.4vw,2.3rem);line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.balanceCards small {font-size:.8rem;opacity:.88}
+.paymentInsights {grid-template-columns:repeat(2,minmax(0,1fr));padding-top:0}
+.paymentInsights section {padding:1rem;border:1px solid #dbe4df;border-radius:12px}
+.paymentInsights h3 {margin:0 0 .8rem}
+.sourceAmount,.weekAmount {display:grid;align-items:center;gap:.65rem;padding:.45rem 0;font-size:.85rem;font-variant-numeric:tabular-nums}
+.sourceAmount {grid-template-columns:1fr auto;border-top:1px solid #e5ebe7}
+.weekAmount {grid-template-columns:auto 1fr auto}
+.weekAmount span,.weekAmount i {display:block;height:7px;border-radius:4px;background:#e3eee9}
+.weekAmount i {background:#247667}
+.queueHeading {margin:0 1.25rem}
+@media(max-width:760px){.balanceCards,.paymentInsights{grid-template-columns:1fr}.financeOverview .wb-head{align-items:flex-start;flex-wrap:wrap}}
+.claimsSummary{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;background:#edf5f1;border-left:4px solid #247667;border-radius:6px;padding:1rem;margin:1rem 0}.claimsSummary h3{margin:0}.claimsSummary strong{font-size:1.6rem;color:#184d43;font-variant-numeric:tabular-nums}
+.crumb span,.register small,.register .regnum small,.calrow .caldate small,.footline,.footline span,.panelhead .eyebrow.ink{color:#495e54}
+.auditFilter,.auditFilter [role="group"]{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem}
+.auditFilter{justify-content:space-between;margin:1.2rem 0 .7rem}
+.auditFilter [aria-pressed="true"]{color:#fff;background:#185545;border-color:#185545}
+.ocrReview{border-left:3px solid #976520;background:#fff8e9;padding:.8rem 1rem;margin:1rem 0}
+.ocrReview ul{max-height:14rem;overflow:auto}
+:focus-visible{outline:3px solid #176eaa;outline-offset:2px}
+.tabs button:not(.active){color:#465c52}
+.auditReviewLayout{display:grid;gap:1.25rem}.auditReviewLayout:has(.auditEvidence){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.auditEvidence{min-width:0;align-self:start;background:#f4f8f5;padding:1rem;border-radius:.75rem}.auditEvidence img{display:block;max-width:100%;max-height:65vh;object-fit:contain;margin:1rem auto}
+@media(max-width:820px){.auditReviewLayout:has(.auditEvidence){grid-template-columns:1fr}}
+.preview .ocrPhoto{position:relative;align-self:start;width:100%;line-height:0}
+.preview .ocrPhoto img{width:100%;height:auto;max-height:none;display:block}
+.ocrPhoto>span{position:absolute;outline:3px solid #be5900;background:rgba(255,197,71,.28);pointer-events:none}
+.ocrReview button[aria-pressed="true"]{text-decoration:underline;font-weight:700}
+.reviewQueue{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:.55rem;margin:1rem 0}
+.reviewQueue button{display:flex;align-items:center;justify-content:space-between;gap:.5rem;text-align:left;background:#f6f8f6;color:#30483c;border:1px solid #cddbd2;border-radius:.6rem;padding:.7rem .85rem}
+.reviewQueue strong{font-variant-numeric:tabular-nums;font-size:1.2rem}
+.reviewQueue button[aria-pressed="true"]{background:#184d43;color:white;border-color:#184d43}
+.comparisonHead{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;background:#eff5f1;border-left:4px solid #286552;border-radius:6px;padding:1rem;margin:0 0 1rem}.comparisonHead h3,.comparisonHead p{margin:0}.comparisonHead p{margin-top:.25rem;color:#3c5448}
+.identityChoices{border:1px solid #baccc1;border-radius:.6rem;display:flex;flex-wrap:wrap;gap:.5rem;padding:.7rem 1rem;margin:.75rem 0}.identityChoices legend{font-weight:650;color:#214b3b;padding:0 .3rem}.identityChoices button{display:grid;text-align:left;gap:.2rem;padding:.6rem .85rem;border:1px solid #bdcec3;border-radius:.5rem;background:#fff;color:#284639}.identityChoices button[aria-pressed=true]{background:#174c40;color:white}.identityChoices span{font-size:.85rem}
+
+/* Checking stages, remarks and notices (Dec 2026 process sheet) */
+.rv-panel{margin:12px 0}
+.rv-steps{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:10px 0}
+.rv-steps li{flex:1 1 150px;border:1px solid #d9dee7;border-radius:10px;padding:8px 10px;background:#fafbfc;display:flex;flex-direction:column;gap:2px}
+.rv-steps li.done{background:#e7f6ee;border-color:#bfe6cf}
+.rv-steps li.now{background:#fff7e0;border-color:#f3dca5;box-shadow:0 0 0 2px #f3dca5 inset}
+.rv-steps li b{display:flex;align-items:center;gap:4px;font-size:.85rem}
+.rv-steps li small{font-size:.75rem;color:#555}
+.rv-remark{border:1px solid #f3dca5;background:#fffbf0;border-radius:10px;padding:8px 10px;margin:6px 0}
+.rv-remark.closed{border-color:#e2e5ea;background:#f7f8fa;opacity:.85}
+.rv-remark p{margin:4px 0}
+.rv-reply{background:#fff;border-radius:6px;padding:4px 6px}
+.rv-form{background:#f7f8fa;border-radius:10px;padding:8px;margin-bottom:8px}
+.rv-linetools{display:flex;flex-direction:column;gap:2px;margin-top:2px}
+.rv-facts{display:flex;flex-wrap:wrap;gap:18px;border:1px solid #e2e5ea;border-radius:10px;padding:10px 12px;margin:0 0 12px}
+.rv-facts>div{display:flex;flex-direction:column;gap:3px;min-width:240px}
+.rv-facts .textbtn{margin-left:8px}
+.rv-bell.hot{background:#fdecea;color:#b42318;border-color:#f6c4bd;font-weight:600}
+.rv-notice{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1px solid #e2e5ea;border-radius:10px;padding:10px;margin:6px 0;background:#fff;cursor:pointer}
+.rv-notice.mine{border-color:#c7d6fb;background:#f4f7ff}
+.rv-notice.late{border-color:#f6c4bd;background:#fff5f4}
+.rv-notice .pill{margin-left:6px}

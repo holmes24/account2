@@ -1,0 +1,10 @@
+fastapi==0.115.12
+uvicorn==0.34.2
+python-multipart==0.0.20
+openpyxl==3.1.5
+pypdf==5.9.0
+pypdfium2==4.30.0
+Pillow>=11.3,<13
+xlrd==2.0.2
+httpx>=0.28,<0.29
+
