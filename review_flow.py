@@ -5,7 +5,7 @@ The office process (charan's "Process New implements" sheet, Dec 2026):
     Sent for checking -> First check -> Second check -> Coordinator review -> Signatory approval -> Accounts pays
 
 * First and second check are done by Accounts (a Signatory may also do them). The second check must be a
-  different person from the first, unless a Signatory does it.
+  different person from the first, including when a Signatory does it.
 * Coordinator review is done by the sheet's coordinator with their own login, or recorded by Accounts on
   the coordinator's behalf with what the coordinator said (many coordinators have no login yet).
   A sheet with no coordinator skips this stage.
@@ -148,7 +148,7 @@ def steps(db, entity, eid):
 
 
 def stages_for(info):
-    return CHECKS + ([COORD] if info["coordinator"] else []) + [SIGN]
+    return CHECKS + ([COORD] if info["coordinator"] or info["coordinator_name"] else []) + [SIGN]
 
 
 def current_stage(db, entity, eid, info=None):
@@ -209,7 +209,7 @@ def record(db, u, entity, eid, p):
     on_behalf = ""
     if stage in CHECKS:
         require(u["role"] in FINANCE, "An Accounts or Signatory login is needed for checking.")
-        if stage == "Second check" and u["role"] != "Signatory":
+        if stage == "Second check":
             first = next((s for s in steps(db, entity, eid) if s["stage"] == "First check"), None)
             require(not first or first["person"] != u["id"], "The second check must be done by someone other than the first checker.")
     else:
@@ -322,7 +322,7 @@ def state(db, u, entity, eid):
                coordinator=at == COORD and (u["role"] in FINANCE or (u["role"] == "PCS" and info["coordinator"] == u["id"])),
                approve=u["role"] == "Signatory" and at == SIGN,
                remark=u["role"] in FINANCE or u["role"] == "PCS")
-    if at == "Second check" and u["role"] == "Accounts":
+    if at == "Second check" and u["role"] in FINANCE:
         first = by_stage.get("First check")
         if first and first["person"] == u["id"]:
             can["check"] = False

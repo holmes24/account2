@@ -479,6 +479,15 @@ class WageComparisons(Base):
         line = dict(label="Team Aniket", qr_emp_id=132, actual_staff="Worker B", field=dict(h=640, s=90, l=60, d=0, m=0),
                     payees=[dict(name="Worker B", rate="8", person=self.w2)])
         body = dict(ulb="Sample Nagar Panchayat", app_id="3098", period_from="2026-08-03", period_to="2026-08-09", snapshot=job["snapshot"], lines=[line])
+        daily = dict(body, lines=[dict(label="Photographer", role="Photographer", basis="Per day", days="2",
+                                    payees=[dict(name="Photo worker", rate="350")])])
+        attendance = self.ok(self.acct.post("/api/wage-comparisons/preview", json=daily))
+        self.assertEqual((attendance["total"], attendance["blocking"]), ("700", 0))
+        daily_id = self.ok(self.acct.post("/api/wage-comparisons", json=daily))["id"]
+        draft = self.ok(self.acct.get(f"/api/wage-comparisons/{daily_id}"))
+        response = self.acct.post(f"/api/wage-comparisons/{daily_id}/action", json=dict(action="Submit", version=draft["version"]))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("coordinator", response.text.lower())
         wrong = dict(body, period_to="2026-08-10")
         self.assertEqual(self.acct.post("/api/wage-comparisons/preview", json=wrong).status_code, 400, "Snapshot period must match")
         result = self.ok(self.acct.post("/api/wage-comparisons/preview", json=body))

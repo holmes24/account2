@@ -177,6 +177,10 @@ def compute(db, p, *, historical=False):
                 issues.append("Review flagged FE records in Scanify before submission.")
             acct = dict.fromkeys(CATS)
             status = dict.fromkeys(CATS,"FE work")
+        elif snap and wage_type == "Regular wages" and role in {"Photographer", "Local supervisor"} and basis == "Per day" and qr is None:
+            acct = dict.fromkeys(CATS)
+            status = dict.fromkeys(CATS, "Attendance")
+            field = dict.fromkeys(CATS)
         elif snap:
             require(qr is not None, f"Row {pos}: select the Scanify employee ID for {label}.")
             require(qr not in seen_ids, f"Row {pos}: Scanify ID {qr} is already used on another row. A team's counts are entered once.")
@@ -440,6 +444,8 @@ def action(db, u, cid, p):
     if act == "Submit":
         finance(u)
         require(c["status"] == "Draft", "Only a draft can be submitted.")
+        attendance = db.execute("SELECT 1 FROM wage_comparison_line WHERE comparison=? AND role IN ('Photographer','Local supervisor') AND basis='Per day' LIMIT 1", (cid,)).fetchone()
+        require(not attendance or c["pcs"], "Choose the coordinator who reviews attendance and daily rates before submitting.")
         fresh = _verify_unchanged(db, c)
         require(fresh["blocking"] == 0, "Resolve every missing count, unmapped category and unconfirmed identity before submitting: " + "; ".join(fresh["issues"][:5]))
         db.execute("UPDATE wage_comparison SET status='Submitted',submitted_by=?,submitted=? WHERE id=?", (u["id"], stamp, cid))
