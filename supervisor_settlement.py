@@ -90,11 +90,40 @@ def say(n):
 
 # ---------------- Advances register ----------------
 
+def sheet_over(db, sheet_id):
+    """How much more was taken off a sheet than it passes (the supervisor owes this). 0 when the sheet is not negative."""
+    import supervisor_expenses as se
+    x = se._sheet_row(db, sheet_id)
+    lines = se._lines(db, sheet_id)
+    _, total = se._totals(lines)
+    c = se.checks(db, dict(supervisor=x["supervisor"], lines=lines))
+    return _d(figures(db, dict(x, lines=lines, total=total), c, light=True)["excess"])
+
+
+def carried(db, sheet_id):
+    """A negative sheet: the amount it is short is put back on its advances (latest taken off first), so it stays
+    owed on the Advances list until it is taken off a later sheet or returned. {adjustment id: amount carried}."""
+    over = sheet_over(db, sheet_id)
+    out = {}
+    if over <= 0:
+        return out
+    for j in rows(db, "SELECT id,amount FROM fs_adjust WHERE sheet=? AND kind='advance' ORDER BY id DESC", (sheet_id,)):
+        part = min(over, _d(j["amount"]))
+        if part > 0:
+            out[j["id"]] = part
+            over -= part
+    return out
+
+
 def _advance_used(db, aid, exclude_adjust=None):
-    """Taken off expense sheets plus given back by the supervisor."""
-    r = db.execute("SELECT amount FROM fs_adjust WHERE advance=? AND id!=?", (aid, exclude_adjust or 0)).fetchall()
+    """Taken off expense sheets plus given back by the supervisor. What a negative sheet could not cover still counts as owed."""
+    r = rows(db, "SELECT id,sheet,amount FROM fs_adjust WHERE advance=? AND id!=?", (aid, exclude_adjust or 0))
     back = db.execute("SELECT amount FROM fs_advance_back WHERE advance=?", (aid,)).fetchall()
-    return sum((_d(x["amount"]) for x in [*r, *back]), Decimal(0))
+    used = sum((_d(x["amount"]) for x in [*r, *back]), Decimal(0))
+    for sheet_id in {x["sheet"] for x in r}:
+        c = carried(db, sheet_id)
+        used -= sum((c.get(x["id"], Decimal(0)) for x in r if x["sheet"] == sheet_id), Decimal(0))
+    return used
 
 
 def advances(db, u, supervisor=None, open_only=False):
@@ -166,6 +195,9 @@ def add_advance(db, u, p):
     return dict(id=aid)
 
 
+REMOVED = "Advance removed from expense sheet"
+
+
 def auto_adjust_period_advances(db, u, sheet_id):
     """Apply unreturned money to the supervisor's one draft sheet covering its payment date."""
     import supervisor_expenses as se
@@ -181,15 +213,18 @@ def auto_adjust_period_advances(db, u, sheet_id):
                          "WHERE j.advance=? AND j.sheet!=?", (advance["id"], sheet_id))
         if other:
             continue
+        if db.execute("SELECT 1 FROM audit WHERE event=? AND entity='fs_advance' AND entity_id=? AND detail=?",
+                      (REMOVED, advance["id"], f"sheet {sheet_id}")).fetchone():
+            continue
+        if db.execute("SELECT 1 FROM fs_adjust WHERE advance=? AND sheet=?", (advance["id"], sheet_id)).fetchone():
+            continue  # already on this sheet; anything it could not cover stays owed for a later sheet
         used = _advance_used(db, advance["id"])
         left = _d(advance["amount"]) - used
         if left <= 0:
             continue
-        current = se.detail(db, dict(role="Accounts"), sheet_id)
-        room = max(_d(current["settlement"]["net"]), Decimal(0))
-        applied = min(left, room)
-        if applied <= 0:
-            continue
+        # The whole advance comes off, even when it is more than the sheet passes: the sheet then shows
+        # what the supervisor owes (charan, 11/12/2026: a minus payable is allowed).
+        applied = left
         jid = insert(db, "fs_adjust", sheet=sheet_id, kind="advance", advance=advance["id"], date=advance["date"],
                      amount=fmt(applied), reference=advance["reference"],
                      note="Automatically matched to expense period", author=u["id"], created=now())
@@ -370,7 +405,8 @@ def figures(db, s, checks, light=False):
     net = passed - adv - qr_entered - qr_lines + release - hold - oldbal - faulty_hold
     pay = say(net) if net > 0 else Decimal(0)
     last = None if light else last_paid(db, s)
-    open_adv = [] if light else advances(db, dict(role="Accounts"), s["supervisor"], open_only=True)
+    on_sheet = {x["advance"] for x in adj if x["kind"] == "advance"}
+    open_adv = [] if light else [a for a in advances(db, dict(role="Accounts"), s["supervisor"], open_only=True) if a["id"] not in on_sheet]
     holds = [] if light else open_holds(db, s["supervisor"], s["id"])
     return dict(claimed=fmt(claimed), deductions=fmt(cuts), cut_lines=cut_lines, passed=fmt(passed), advance=fmt(adv),
                 hold=fmt(hold), release=fmt(release), old_balance=fmt(oldbal), open_holds=holds,
@@ -420,8 +456,9 @@ def add_adjustment(db, u, sheet_id, p):
         require(not a["cancelled"], "That advance entry is cancelled.")
         left = _d(a["amount"]) - _advance_used(db, a["id"])
         require(left > 0, f"The advance of {_inr(a['amount'])} given on {_ddmm(a['date'])} is already fully adjusted.")
-        amt = amount(raw, positive=True) if raw else min(left, max(room, Decimal(0)))
-        require(amt > 0, "Nothing is left on this sheet to adjust the advance against.")
+        require(not carried(db, sheet_id) or not db.execute("SELECT 1 FROM fs_adjust WHERE advance=? AND sheet=?", (a["id"], sheet_id)).fetchone(),
+                "This advance is already taken off this sheet, and the sheet is in minus. What is left stays owed for a later sheet, or record it as money returned.")
+        amt = amount(raw, positive=True) if raw else left
         require(amt <= left, f"Only {_inr(left)} of that advance is still to adjust.")
         when, ref = a["date"], a["reference"]
         label = (f"Advance of {_ddmm(a['date'])}" if a["kind"] != "Paid before bill" else f"Paid before bill on {_ddmm(a['date'])}")
@@ -445,7 +482,7 @@ def add_adjustment(db, u, sheet_id, p):
         label = {"qr": f"Company QR payment of {_ddmm(when)}", "oldbal": "Old balance deducted"}.get(kind, "Amount held")
         if kind == "hold":
             require(len(clean(p.get("note"), 300)) >= 3, "Give the reason for holding this amount (for example: bill to be verified with the PC).")
-    if kind != "release":
+    if kind not in ("release", "advance"):
         require(amt <= room, f"{_inr(amt)} is more than the {_inr(room)} left on this sheet after deductions and earlier adjustments.")
     jid = insert(db, "fs_adjust", sheet=sheet_id, kind=kind, advance=aid, date=when, amount=fmt(amt), reference=ref,
                  note=clean(p.get("note"), 300), author=u["id"], created=now(), hold_ref=h["id"] if kind == "release" else None)
@@ -462,6 +499,9 @@ def remove_adjustment(db, u, jid, p):
     require(not db.execute("SELECT 1 FROM fs_adjust WHERE hold_ref=?", (jid,)).fetchone(),
             "Part of this held amount is already released on a later sheet. Remove that release first.")
     db.execute("DELETE FROM fs_adjust WHERE id=?", (jid,))
+    if j["kind"] == "advance" and j["advance"]:
+        # Remembered so the automatic matching never puts back an advance the accountant took off this sheet.
+        audit(db, u["id"], REMOVED, "fs_advance", j["advance"], f"sheet {j['sheet']}")
     return _bump_history(db, u, j["sheet"], f"{KINDS[j['kind']]} removed", f"{_inr(j['amount'])} of {_ddmm(j['date'])} put back")
 
 
@@ -502,6 +542,11 @@ def statement(db, u, supervisor):
             entries.append(dict(date=j["period_end"], order=1, id=f"j{j['id']}", what="Taken off expense sheet",
                                 detail=f"Sheet {_ddmm(j['period_start'])} to {_ddmm(j['period_end'])}" + (" (still a draft)" if j["status"] == "Draft" else ""),
                                 given="", settled=j["amount"], advance=a["id"], sheet=j["sheet"]))
+            back_on = carried(db, j["sheet"]).get(j["id"])
+            if back_on:
+                entries.append(dict(date=j["period_end"], order=1, id=f"k{j['id']}", what="Sheet went into minus: supervisor still owes this",
+                                    detail=f"Sheet {_ddmm(j['period_start'])} to {_ddmm(j['period_end'])} passed less than the advance taken off",
+                                    given=fmt(back_on), settled="", advance=a["id"], sheet=j["sheet"]))
         for b in rows(db, "SELECT id,date,amount,mode,reference FROM fs_advance_back WHERE advance=? ORDER BY id", (a["id"],)):
             entries.append(dict(date=b["date"], order=2, id=f"b{b['id']}", what="Money returned by supervisor",
                                 detail=" · ".join(x for x in (b["mode"], b["reference"]) if x), given="", settled=b["amount"], advance=a["id"]))

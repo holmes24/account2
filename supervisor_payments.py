@@ -173,7 +173,11 @@ def _blockers(db, s):
         out.append("The supervisor's uploaded sheet has not been compared and settled yet. Open the comparison and save the final sheet first.")
     st = s.get("settlement") or {}
     if _d(st.get("excess")) > 0:
-        out.append(f"The advance and company QR amounts taken off are {_inr(st['excess'])} more than the passed amount. Reduce the advance adjusted.")
+        # A minus sheet is allowed when advances make it minus: the supervisor owes the difference, which stays on Advances.
+        import supervisor_settlement
+        rest = _d(st["excess"]) - sum(supervisor_settlement.carried(db, s["id"]).values(), Decimal(0))
+        if rest > 0:
+            out.append(f"The company QR payments and other amounts taken off are {_inr(rest)} more than the passed amount. Reduce them first.")
     elif _d((s.get("checks") or {}).get("payable_total")) <= 0 and not st.get("adjustments") and _d(st.get("faulty_hold")) <= 0:
         out.append("Nothing is payable to the supervisor on this sheet.")
     return out
@@ -203,6 +207,11 @@ def action(db, u, sheet_id, p):
     if act == "Submit":
         finance(u)
         require(st == "Draft", "Only a draft sheet can be sent for approval.")
+        # Advances given within the sheet's dates and not yet taken off anywhere are taken off now, automatically.
+        import supervisor_settlement
+        if supervisor_settlement.auto_adjust_period_advances(db, u, sheet_id):
+            s = se.detail(db, u, sheet_id)
+            payable = _d(s["checks"]["payable_total"])
         blockers = _blockers(db, s)
         require(not blockers, " ".join(blockers))
         db.execute("UPDATE fs_expense_sheet SET status='Submitted',submitted_by=?,submitted_at=?,status_note=? WHERE id=?", (u["id"], stamp, note, sheet_id))
@@ -241,6 +250,12 @@ def action(db, u, sheet_id, p):
         raise ValueError("Unknown action.")
     version = _bump(db, sheet_id)
     se._history(db, u, sheet_id, version, event, detail)
+    if act == "Return":
+        # Back in draft: advances given inside the sheet's period and not yet taken off anywhere are matched now,
+        # the same as when a sheet is first created.
+        import supervisor_settlement
+        if supervisor_settlement.auto_adjust_period_advances(db, u, sheet_id):
+            version = one(db, "SELECT version FROM fs_expense_sheet WHERE id=?", (sheet_id,))["version"]
     return dict(id=sheet_id, version=version)
 
 

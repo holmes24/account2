@@ -16,9 +16,9 @@ export const StatePill=({state}:any)=><span className={'pill '+(STATE_TONE[state
 const usePaidFrom=()=>{const [v,V]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');return [v,(x:string)=>{V(x);localStorage.setItem('fl-paid-from',x)}] as const};
 async function cancelPayment(id:number,who:string,amount:any){const reason=window.prompt(`Cancel the payment of ${inr(amount)} to ${who}? It will show as unpaid again. Enter the reason (for example: returned by bank, wrong account).`);if(reason===null)return false;await api('supervisor-payments/'+id+'/reverse',{reason});return true}
 
-function Steps({state}:any){
+function Steps({state,settled}:any){
  const at=state==='Draft'||state==='Rejected'?0:state==='Waiting for approval'?2:state==='Paid'?4:3;
- const names=['Entered','Sent for checking','Checked and approved','Paid'];
+ const names=['Entered','Sent for checking','Checked and approved',settled?'Nothing to pay':'Paid'];
  return <ol className="fs-flow">{names.map((n,i)=><li key={n} className={i<at?'done':i===at?'now':''}>{n}</li>)}</ol>;
 }
 
@@ -41,6 +41,9 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
  const ranked=[...pool.filter(isMatch),...pool.filter((b:any)=>!isMatch(b))];
  const approved=p.status==='Approved';
  const fullyPaid=p.state==='Paid';
+ // Approved with nothing to pay: the advance covered the sheet, or more (a minus sheet: the supervisor owes the rest).
+ const settled=approved&&!Number(p.approved_amount)&&!Number(p.paid);
+ const owes=settled?Number(s.settlement?.excess||0):0;
  const bankLocked=p.status==='Rejected'||fullyPaid||!canWrite;
  const pay=async()=>{
   if(mode!=='Cash'&&!utr.trim())throw Error(`Enter the ${REF_LABEL[mode]}.`);
@@ -49,8 +52,8 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
   if(!window.confirm(`Record ${inr(amt)} paid to ${to} by ${mode} on ${ddmmyyyy(paidOn)}${paidFrom?' from '+paidFrom:''}${utr?`, ${REF_LABEL[mode].replace(' (optional)','')} ${utr}`:''}?${Number(amt)<Number(p.balance)?` ${inr(Number(p.balance)-Number(amt))} will still be due.`:''}`))return;
   await api('supervisor-payments',{paid_on:paidOn,paid_from:paidFrom,mode,paid_to:bankMode?'':paidTo,items:[{sheet:id,utr,amount:amt}]});U('');Am('');PT('');M('Payment recorded.');changed()};
  return <div className="panel pad fs-paypanel">
-  <div className="row gap" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}><h3 style={{margin:0}}>Approval and payment</h3><StatePill state={p.state}/></div>
-  <Steps state={p.state}/>
+  <div className="row gap" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}><h3 style={{margin:0}}>Approval and payment</h3>{settled?<span className={'pill '+(owes>0?'red':'good')}>{owes>0?`Nothing to pay · supervisor owes ${inr(String(owes))}`:'Nothing to pay'}</span>:<StatePill state={p.state}/>}</div>
+  <Steps state={p.state} settled={settled}/>
   {p.status==='Draft'&&<>
    {p.status_note&&<Note kind="warn">Returned to draft: {p.status_note}</Note>}
    {p.compared&&!p.open_upload&&<div className="fs-next"><div><b>✓ Compared with the supervisor's sheet.</b> Final sheet saved {stamp(p.compared.settled_at)}{p.compared.total?': '+inr(p.compared.total):''}.<small>{p.blockers.length?'One more thing before it can go for approval (below).':'Next step: send it for checking (first check, second check, coordinator, then Signatory approval).'}</small></div></div>}
@@ -70,7 +73,8 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
    <div className="fs-sum" style={{marginTop:6}}>
     <div><span>Approved</span><b>{inr(p.approved_amount)}</b><small>by {p.approved_by} on {ddmmyyyy(String(p.approved_at||'').slice(0,10))}{p.approve_note?' · '+p.approve_note:''}</small></div>
     <div><span>Paid</span><b>{Number(p.paid)>0?inr(p.paid):'—'}</b><small>{p.payments.filter((x:any)=>!x.reversed).length} payment(s)</small></div>
-    <div className={fullyPaid?'':'fs-pay'}><span>Still to pay</span><b>{inr(p.balance)}</b></div>
+    {owes>0?<div><span>Still to pay</span><b style={{color:'#b42318'}}>− {inr(String(owes))}</b><small>The supervisor owes this. It stays on Advances until a later sheet takes it off or it is returned.</small></div>
+     :<div className={fullyPaid?'':'fs-pay'}><span>Still to pay</span><b>{inr(p.balance)}</b>{settled&&<small>The advance covered this sheet.</small>}</div>}
     <div><span>Pay to</span><b style={{fontSize:'1rem'}}>{p.bank?.name||'Not chosen'}</b><small>{p.bank?`····${String(p.bank.account_no).slice(-4)} · ${p.bank.bank||p.bank.ifsc}`:'Choose the bank account below'}</small></div>
    </div>
   </>}

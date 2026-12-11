@@ -10,7 +10,7 @@ export function ExpenseAudit({user,refresh,openClaim}:any){
   <ErrorText e={error}/>
   <DataTable rows={sheets||[]} empty="Nothing to audit yet. Claims from the “Other claims” tab appear here once they are sent." onRow={s=>select(s.id)} cols={[
    {key:'employee',label:'Supervisor / employee'},{key:'title',label:'Sheet'},{key:'ulb',label:'ULB'},
-   {key:'start',label:'From',date:true},{key:'end',label:'To',date:true},
+   {key:'start',label:'Period',render:(r:any)=>`${ddmmyyyy(r.start)} – ${ddmmyyyy(r.end)}`},
    {key:'reviewed',label:'Lines reviewed',render:s=>s.reviewed+' / '+s.lines},{key:'stage',label:'Status'}]}/>
  </Section>
 }

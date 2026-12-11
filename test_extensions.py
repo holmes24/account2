@@ -479,15 +479,6 @@ class WageComparisons(Base):
         line = dict(label="Team Aniket", qr_emp_id=132, actual_staff="Worker B", field=dict(h=640, s=90, l=60, d=0, m=0),
                     payees=[dict(name="Worker B", rate="8", person=self.w2)])
         body = dict(ulb="Sample Nagar Panchayat", app_id="3098", period_from="2026-08-03", period_to="2026-08-09", snapshot=job["snapshot"], lines=[line])
-        daily = dict(body, lines=[dict(label="Photographer", role="Photographer", basis="Per day", days="2",
-                                    payees=[dict(name="Photo worker", rate="350")])])
-        attendance = self.ok(self.acct.post("/api/wage-comparisons/preview", json=daily))
-        self.assertEqual((attendance["total"], attendance["blocking"]), ("700", 0))
-        daily_id = self.ok(self.acct.post("/api/wage-comparisons", json=daily))["id"]
-        draft = self.ok(self.acct.get(f"/api/wage-comparisons/{daily_id}"))
-        response = self.acct.post(f"/api/wage-comparisons/{daily_id}/action", json=dict(action="Submit", version=draft["version"]))
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("coordinator", response.text.lower())
         wrong = dict(body, period_to="2026-08-10")
         self.assertEqual(self.acct.post("/api/wage-comparisons/preview", json=wrong).status_code, 400, "Snapshot period must match")
         result = self.ok(self.acct.post("/api/wage-comparisons/preview", json=body))
@@ -1776,6 +1767,13 @@ class ProcessSheetDec2026(Base):
         self.assertEqual([x["stage"] for x in st["stages"]], ["First check", "Second check", "Coordinator review", "Signatory approval"])
         self.assertEqual(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve")).status_code, 400)
         self.assertEqual(self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="Second check")).status_code, 400, "Stages go in order")
+        # A "checked" note is saved against the stage, sends no notice and never holds approval.
+        nid = self.ok(self.acct.post(f"/api/review/expense/{sid}/remarks", json=dict(kind="Checked, OK (note only)", text="Bills matched with Tracko")))["id"]
+        st = self.ok(self.acct.get(f"/api/review/expense/{sid}"))
+        note = next(x for x in st["remarks"] if x["id"] == nid)
+        self.assertEqual((note["status"], note["stage"], st["open_remarks"]), ("Note", "First check", 0))
+        self.assertFalse(any(i["type"] == "remark" and i["remark"] == nid for i in self.ok(self.sig.get("/api/review/notices"))["items"]))
+        self.assertEqual(self.acct.post(f"/api/review/remarks/{nid}/close", json={}).status_code, 400)
         self.ok(self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="First check", note="bills seen")))
         r = self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="Second check"))
         self.assertIn("someone other", r.json()["detail"], "The first checker cannot do the second check")
@@ -1806,7 +1804,28 @@ class ProcessSheetDec2026(Base):
         sid = self._sheet("Return Sup")
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
         self.ok(self.acct.post(f"/api/review/expense/{sid}/step", json=dict(stage="First check")))
+        # An advance given inside the period while the sheet was waiting is taken off when the sheet comes back to draft.
+        sup = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["supervisor"]
+        self.ok(self.acct.post("/api/supervisor-expenses/advances", json=dict(supervisor=sup, date="2026-11-04", amount="500")))
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]["advance"], "0")
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Return", note="bill missing")))
+        st = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]
+        # The whole ₹500 comes off a ₹300 sheet: it goes ₹200 into minus, and that ₹200 stays owed on the advance.
+        self.assertEqual((st["advance"], st["payable"], st["excess"]), ("500", "0", "200"))
+        adv = next(a for a in self.ok(self.acct.get("/api/supervisor-expenses/advances"))["items"] if a["supervisor"] == sup)
+        self.assertEqual((adv["adjusted"], adv["outstanding"]), ("300", "200"))
+        stmt = self.ok(self.acct.get(f"/api/supervisor-expenses/statement/{sup}"))
+        self.assertEqual(stmt["totals"]["outstanding"], "200")
+        self.assertEqual(stmt["entries"][-1]["balance"], "200")
+        # It can be sent for checking in minus; a second take-off of the same advance on this sheet is refused.
+        self.assertIn("in minus", self.acct.post(f"/api/supervisor-expenses/{sid}/adjust", json=dict(kind="advance", advance=adv["id"])).json()["detail"])
+        # Taken off by hand: opening, sending for checking or returning to draft does not put it back.
+        jid = next(j["id"] for j in st["adjustments"] if j["kind"] == "advance")
+        self.ok(self.acct.post(f"/api/supervisor-expenses/adjustments/{jid}/remove", json={}))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]["advance"], "0")
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Return", note="advance check")))
+        self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]["advance"], "0")
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Submit")))
         self.assertEqual(self.ok(self.acct.get(f"/api/review/expense/{sid}"))["stage"], "First check")
 

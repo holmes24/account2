@@ -783,7 +783,7 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
         c = checks(db, dict(supervisor=x["supervisor"], lines=lines))
         import supervisor_settlement
         f = supervisor_settlement.figures(db, dict(x, lines=lines), c, light=True)
-        x.update(company_paid=f["company_qr"], payable=f["payable"], deductions=f["deductions"], advance=f["advance"],
+        x.update(company_paid=f["company_qr"], payable=f["payable"], deductions=f["deductions"], advance=f["advance"], owes=f["excess"],
                  over_limit=c["over_limit"], flagged=c["flagged"])
         x["open_uploads"] = db.execute("SELECT count(*) FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status='Open'",
                                        (x["supervisor"], x["period_start"], x["period_end"])).fetchone()[0]
@@ -983,7 +983,7 @@ def xlsx(db, u, sheet_id):
         block.append(("Less lines paid by company QR", -money(st["qr_lines"])))
     if Decimal(st.get("faulty_hold") or 0) > 0:
         block.append(("Less faulty bills held (not paid until fixed)", -money(st["faulty_hold"])))
-    block += [("Net payable", money(st["net"]))] + ([("Rounded off", money(st["round_off"]))] if Decimal(st["round_off"]) != 0 else []) + [("PAYABLE", money(st["payable"]))]
+    block += [("Net payable", money(st["net"]))] + ([("Rounded off", money(st["round_off"]))] if Decimal(st["round_off"]) != 0 else []) + ([("SUPERVISOR OWES (minus)", money("-" + st["excess"]))] if Decimal(st["excess"] or "0") > 0 else [("PAYABLE", money(st["payable"]))])
     for label, value in block:
         ws.append(["", label, value])
         if label in ("Passed amount", "PAYABLE", "Net payable"):
@@ -1468,7 +1468,10 @@ def print_html(db, u, sheet_id):
     if Decimal(st["round_off"]) != 0:
         block.append(("Rounded off", rs(st["round_off"])))
     settle = "".join(f"<tr><td>{e(k)}</td><td class=n>{e(v)}</td></tr>" for k, v in block)
-    settle += f"<tr class=pay><td>PAYABLE TO SUPERVISOR</td><td class=n>{rs(st['payable'])}</td></tr>"
+    if Decimal(st["excess"] or "0") > 0:
+        settle += f"<tr class=pay><td>SUPERVISOR OWES (MINUS, STAYS ON ADVANCES)</td><td class=n>− {rs(st['excess'])}</td></tr>"
+    else:
+        settle += f"<tr class=pay><td>PAYABLE TO SUPERVISOR</td><td class=n>{rs(st['payable'])}</td></tr>"
     status = (s.get("pay") or {}).get("status") or "Draft"
     import review_flow as rf
     done = {x["stage"]: x for x in rf.steps(db, rf.EXPENSE, sheet_id)}

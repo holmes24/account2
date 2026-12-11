@@ -30,10 +30,12 @@ export function ReviewPanel({entity,id,user,changed}:any){
    <small>{s.done?(s.stage==='Signatory approval'?`Approved ${when(s.at)}`:`${s.by}${s.on_behalf?' for '+s.on_behalf:''}${s.at?' · '+when(s.at):''}`):s.current?'Waiting':'Not yet'}</small>
    {s.done&&s.note&&s.stage!=='Signatory approval'&&<small className="muted">“{s.note}”</small>}</li>)}</ol>
   {at&&<p className="muted small" style={{margin:'6px 0'}}>{STAGE_HELP[at]} {at==='Signatory approval'&&d.open_remarks>0?`${d.open_remarks} remark(s) must be closed first.`:''}</p>}
-  {(d.can.check||d.can.coordinator)&&<div className="row gap wrap">
-   <input className="grow" value={note} onChange={x=>N(x.target.value)} placeholder={coord?(own?'What you checked (required)':`What ${d.sheet.coordinator_name||'the coordinator'} said, e.g. checked on call, OK (required)`):'What you checked (optional)'} aria-label="Note"/>
-   <button className="primary" onClick={doStep}>{coord?(own?'Mark coordinator review done':`Record ${d.sheet.coordinator_name||'coordinator'}'s review`):`Mark ${at.toLowerCase()} done`}</button>
-  </div>}
+  {d.can.check&&<div className="row gap wrap"><button className="primary" onClick={doStep}><Check size={14}/>Mark {at.toLowerCase()} done</button>
+   <span className="muted small">To note what you checked, add a remark of the kind “{d.kinds[0]}” below before pressing this.</span></div>}
+  {d.can.coordinator&&<><div className="row gap wrap">
+   <input className="grow" value={note} onChange={x=>N(x.target.value)} placeholder={own?'What you checked (required)':`What ${d.sheet.coordinator_name||'the coordinator'} said, e.g. checked on call, OK (required)`} aria-label="Coordinator's review"/>
+   <button className="primary" onClick={doStep}>{own?'Mark coordinator review done':`Record ${d.sheet.coordinator_name||'coordinator'}'s review`}</button>
+  </div><p className="muted small rv-help">This is the coordinator's answer for the record. It is saved with the review stage and does not print on the sheet.</p></>}
   {d.can.why_not&&<Note kind="warn">{d.can.why_not}</Note>}
   <ErrorText e={e}/>
   <Remarks d={d} entity={entity} id={id} user={user} reload={async()=>{await load();changed&&await changed()}}/>
@@ -43,7 +45,11 @@ export function ReviewPanel({entity,id,user,changed}:any){
 function Remarks({d,entity,id,user,reload}:any){
  const [form,F]=useState<any>(null),[reply,R]=useState<any>({}),[e,E]=useState('');
  const run=async(path:string,body:any)=>{E('');try{await api(path,body);F(null);R({});await reload()}catch(x:any){E(x.message)}};
- const open=d.remarks.filter((r:any)=>r.status!=='Closed'),closed=d.remarks.filter((r:any)=>r.status==='Closed');
+ const NOTE=d.kinds[0];
+ const notes=d.remarks.filter((r:any)=>r.status==='Note');
+ const open=d.remarks.filter((r:any)=>r.status!=='Closed'&&r.status!=='Note'),closed=d.remarks.filter((r:any)=>r.status==='Closed');
+ const isNote=form?.kind===NOTE;
+ const noteItem=(r:any)=><div key={r.id} className="rv-remark closed"><div className="row gap wrap"><span className="pill good"><Check size={12}/>Checked</span>{r.stage&&<b className="small">{r.stage}</b>}{r.row_ref&&<b className="small">{r.row_ref}</b>}<span className="muted small">{r.by_name} · {when(r.at)}</span></div><p>{r.text}</p></div>;
  const fin=['Accounts','Signatory'].includes(user?.role);
  const item=(r:any)=><div key={r.id} className={'rv-remark '+(r.status==='Closed'?'closed':'')}>
   <div className="row gap wrap"><span className={'pill '+(KIND_TONE[r.kind]||'grey')}>{r.kind}</span>{r.row_ref&&<b className="small">{r.row_ref}</b>}<span className="muted small">{r.by_name} · {when(r.at)}</span>{r.status!=='Open'&&<span className={'pill '+(r.status==='Closed'?'good':'blue')}>{r.status==='Closed'?'Closed':'Answered'}</span>}</div>
@@ -57,15 +63,18 @@ function Remarks({d,entity,id,user,reload}:any){
  </div>;
  return <div className="rv-remarks">
   <div className="row spread"><h4 style={{margin:'14px 0 6px'}}>Remarks {open.length>0&&<span className="pill amber">{open.length} open</span>}</h4>
-   {d.can.remark&&!form&&<button className="soft small" onClick={()=>F({kind:'Query',text:'',row_ref:''})}><Plus size={13}/>Add a remark</button>}</div>
+   {d.can.remark&&!form&&<button className="soft small" onClick={()=>F({kind:NOTE,text:'',row_ref:''})}><Plus size={13}/>Add a remark</button>}</div>
+  {!form&&<p className="muted small rv-help" style={{marginTop:0}}>Use a remark to note what you checked, or to raise a problem (query, hold, rate change, deduction). A problem shows as a notice and must be closed before approval; a “checked” note does not.</p>}
   {form&&<div className="fields rv-form">
    <L label="Kind"><select value={form.kind} onChange={x=>F({...form,kind:x.target.value})}>{d.kinds.map((k:string)=><option key={k}>{k}</option>)}</select></L>
    <L label="Row (optional)"><input value={form.row_ref} onChange={x=>F({...form,row_ref:x.target.value})} placeholder="e.g. 12/11 auto, or Rajesh"/></L>
-   <L label="Remark" wide><input value={form.text} onChange={x=>F({...form,text:x.target.value})} placeholder="e.g. Hold Aman's payment until the book is received"/></L>
-   <div className="row gap"><button className="primary small" onClick={()=>run(`review/${entity}/${id}/remarks`,form)}>Save remark</button><button className="textbtn small" onClick={()=>F(null)}>Cancel</button></div>
+   <L label={isNote?'What you checked':'Remark'} wide><input value={form.text} onChange={x=>F({...form,text:x.target.value})} placeholder={isNote?'e.g. Bills matched with Tracko km':"e.g. Hold Aman's payment until the book is received"}/></L>
+   <p className="muted small rv-help" style={{gridColumn:'1/-1',margin:0}}>{isNote?`Saved against ${d.stage?d.stage.toLowerCase():'this sheet'} in the history. No notice is sent and it does not stop approval.`:'Sends a notice to everyone. The sheet cannot be approved until this remark is answered and closed.'}</p>
+   <div className="row gap"><button className="primary small" onClick={()=>run(`review/${entity}/${id}/remarks`,form)}>{isNote?'Save note':'Save remark'}</button><button className="textbtn small" onClick={()=>F(null)}>Cancel</button></div>
   </div>}
   {open.map(item)}
-  {!open.length&&!form&&<p className="muted small">No open remarks. Anyone checking can add one (query, pending, hold, rate change, deduction); it shows as a notice to everyone until it is closed.</p>}
+  {!open.length&&!form&&<p className="muted small">No open remarks.</p>}
+  {notes.length>0&&<><h4 style={{margin:'12px 0 6px'}}>What was checked</h4>{notes.map(noteItem)}</>}
   {closed.length>0&&<details><summary className="muted small">Closed remarks ({closed.length})</summary>{closed.map(item)}</details>}
   <ErrorText e={e}/>
  </div>;
@@ -100,8 +109,9 @@ export function SheetFacts({s,id,canWrite,changed}:any){
  return <div className="rv-facts">
   <div><span className="muted small">Sheet received in office</span>{ed==='received'?<span className="row gap"><input type="datetime-local" value={v} onChange={x=>V(x.target.value)}/><button className="primary small" onClick={save}>Save</button><button className="textbtn small" onClick={()=>Ed('')}>Cancel</button></span>
    :<span><b>{s.received_at?when(s.received_at):s.submitted_on?ddmmyyyy(s.submitted_on)+' (time not recorded)':'Not recorded'}</b>{canWrite&&<button className="textbtn small" onClick={()=>{Ed('received');V(toLocal(s.received_at||s.submitted_on||''))}}>{s.received_at?'Change':'Record date and time'}</button>}</span>}</div>
-  <div className="grow"><span className="muted small">Narration / remark at the foot of the sheet (deductions made, instructions received)</span>{ed==='remark'?<span className="row gap"><input className="grow" value={v} onChange={x=>V(x.target.value)} placeholder="e.g. ₹200 deducted on instruction of Nilesh sir (call 12/11)"/><button className="primary small" onClick={save}>Save</button><button className="textbtn small" onClick={()=>Ed('')}>Cancel</button></span>
-   :<span><b>{s.final_remark||'None'}</b>{canWrite&&<button className="textbtn small" onClick={()=>{Ed('remark');V(s.final_remark||'')}}>{s.final_remark?'Change':'Write remark'}</button>}</span>}</div>
+  <div className="grow"><span className="muted small">Narration at the foot of the sheet (deductions made, instructions received)</span>{ed==='remark'?<span className="row gap"><input className="grow" value={v} onChange={x=>V(x.target.value)} placeholder="e.g. ₹200 deducted on instruction of Nilesh sir (call 12/11)"/><button className="primary small" onClick={save}>Save</button><button className="textbtn small" onClick={()=>Ed('')}>Cancel</button></span>
+   :<span><b>{s.final_remark||'None'}</b>{canWrite&&<button className="textbtn small" onClick={()=>{Ed('remark');V(s.final_remark||'')}}>{s.final_remark?'Change':'Write narration'}</button>}</span>}
+   <small className="muted small block rv-help">Prints at the foot of the sheet and goes into the Excel.</small></div>
   <ErrorText e={e}/>
  </div>;
 }
@@ -149,7 +159,7 @@ export function SheetSummary({entity,id,user,close}:any){
    {d.kind==='Wages'?<DataTable search={false} rows={d.items} cols={[{key:'row',label:'Worker / team'},{key:'name',label:'Paid to'},{key:'work',label:'Work'},{key:'rate',label:'Rate',money:true},{key:'amount',label:'Amount',money:true},{key:'remarks',label:'Remarks'}]}/>
     :<DataTable search={false} rows={d.items} cols={[{key:'date',label:'Date',date:true},{key:'description',label:'Description'},{key:'heads',label:'Heads'},{key:'amount',label:'Amount',money:true},{key:'cut',label:'Cut',money:true},{key:'narration',label:'Narration',render:(r:any)=><>{r.narration||'—'}{r.faulty&&<small className="fs-red"> Faulty bill: {r.faulty}</small>}</>}]}/>}
    <div className="fs-sum mt"><div><span>Total</span><b>{inr(d.total)}</b></div>{d.kind==='Expenses'&&<><div><span>Deductions</span><b>{inr(d.deductions)}</b></div><div><span>Advance / QR / old balance</span><b>{inr(String(Number(d.advance)+Number(d.company_qr)+Number(d.old_balance)))}</b></div><div className="fs-pay"><span>Payable</span><b>{inr(d.payable)}</b></div></>}</div>
-   {d.final_remark&&<Note>Remark: {d.final_remark}</Note>}
+   {d.final_remark&&<Note>Narration: {d.final_remark}</Note>}
   </>}</div>
  </Modal>;
 }

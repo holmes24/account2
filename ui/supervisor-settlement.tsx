@@ -85,9 +85,10 @@ export function Settlement({s,id,canWrite,changed,user}:any){
      {Number(st.faulty_hold)>0&&<tr><td>Less faulty bills held <small>(not paid until a checker presses “Bill is fine now” or “Don't pay this bill”: {(st.faulty_lines||[]).map((f:any)=>`${ddmmyyyy(f.date)} ${f.description||''} ₹${f.held}`).join(', ')})</small></td><td className="num neg">{neg(st.faulty_hold)}</td></tr>}
      <tr className="sub"><td>Net payable</td><td className="num">{inr(st.net)}</td></tr>
      {Number(st.round_off)!==0&&<tr><td>Rounded off</td><td className="num">{Number(st.round_off)>0?'+ '+inr(st.round_off):'− '+inr(String(-Number(st.round_off)))}</td></tr>}
-     <tr className="fs-say"><td>Payable to supervisor</td><td className="num">{inr(st.payable)}</td></tr>
+     {Number(st.excess)>0?<tr className="fs-say"><td>Supervisor owes (minus)</td><td className="num">− {inr(st.excess)}</td></tr>
+      :<tr className="fs-say"><td>Payable to supervisor</td><td className="num">{inr(st.payable)}</td></tr>}
     </tbody></table>
-    {Number(st.excess)>0&&<Note kind="warn">The advance and QR amounts taken off are {inr(st.excess)} more than the passed amount. Remove or reduce the advance adjusted.</Note>}
+    {Number(st.excess)>0&&<Note>This sheet is in minus: the advance taken off is {inr(st.excess)} more than the passed amount. Nothing is paid on this sheet. The {inr(st.excess)} stays on Advances as still to adjust, until it comes off a later sheet or is recorded as money returned.</Note>}
     {draft&&<div className="row gap mt" style={{flexWrap:'wrap'}}>
      <button className="soft small" onClick={()=>F({kind:'advance',advance:st.open_advances[0]?.id||'',amount:''})}><Plus size={13}/>Less advance / paid before bill</button>
      <button className="soft small" onClick={()=>F({kind:'qr',date:s.period_end,amount:'',reference:''})}><Plus size={13}/>Less company QR payment</button>

@@ -509,6 +509,13 @@ def build_router(user):
 
     @r.get("/supervisor-expenses/{sheet_id}")
     def fs_detail(sheet_id: int, u=Depends(user)):
+        if u["role"] in ("Accounts", "Signatory"):
+            # Opening a draft sheet takes off any advance given within its dates that is not on a sheet yet,
+            # so advances never wait for a button (only writes when there is one to take off).
+            with transaction() as db:
+                row = db.execute("SELECT status FROM fs_expense_sheet WHERE id=?", (sheet_id,)).fetchone()
+                if row and (row["status"] or "Draft") == "Draft":
+                    ss.auto_adjust_period_advances(db, u, sheet_id)
         with connect() as db:
             return se.detail(db, u, sheet_id)
 

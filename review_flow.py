@@ -5,7 +5,7 @@ The office process (charan's "Process New implements" sheet, Dec 2026):
     Sent for checking -> First check -> Second check -> Coordinator review -> Signatory approval -> Accounts pays
 
 * First and second check are done by Accounts (a Signatory may also do them). The second check must be a
-  different person from the first, including when a Signatory does it.
+  different person from the first, unless a Signatory does it.
 * Coordinator review is done by the sheet's coordinator with their own login, or recorded by Accounts on
   the coordinator's behalf with what the coordinator said (many coordinators have no login yet).
   A sheet with no coordinator skips this stage.
@@ -48,7 +48,10 @@ ENTITIES = {WAGE, EXPENSE}
 CHECKS = ["First check", "Second check"]
 COORD = "Coordinator review"
 SIGN = "Signatory approval"
-REMARK_KINDS = ["Query", "Pending", "Hold", "Rate change", "Deduction to make", "Reverse a deduction", "Other"]
+# CHECKED is a note of what was checked: saved against the current stage, sends no notice and never blocks approval.
+CHECKED = "Checked, OK (note only)"
+REMARK_KINDS = [CHECKED, "Query", "Pending", "Hold", "Rate change", "Deduction to make", "Reverse a deduction", "Other"]
+NOT_OPEN = "('Closed','Note')"
 LIMIT_DAYS = 3
 IST = timezone(timedelta(hours=5, minutes=30))
 FINANCE = {"Accounts", "Signatory"}
@@ -65,6 +68,9 @@ def migrate(db):
     wcols = {r["name"] for r in db.execute("PRAGMA table_info(wage_comparison)")}
     if "received_at" not in wcols:
         db.execute("ALTER TABLE wage_comparison ADD COLUMN received_at TEXT NOT NULL DEFAULT ''")
+    rcols = {r["name"] for r in db.execute("PRAGMA table_info(review_remark)")}
+    if "stage" not in rcols:  # the checking stage a note-only remark was written at
+        db.execute("ALTER TABLE review_remark ADD COLUMN stage TEXT NOT NULL DEFAULT ''")
 
 
 # ---------------------------------------------------------------- dates
@@ -148,7 +154,7 @@ def steps(db, entity, eid):
 
 
 def stages_for(info):
-    return CHECKS + ([COORD] if info["coordinator"] or info["coordinator_name"] else []) + [SIGN]
+    return CHECKS + ([COORD] if info["coordinator"] else []) + [SIGN]
 
 
 def current_stage(db, entity, eid, info=None):
@@ -166,7 +172,7 @@ def current_stage(db, entity, eid, info=None):
 
 
 def open_remarks(db, entity, eid):
-    return db.execute("SELECT count(*) FROM review_remark WHERE entity=? AND entity_id=? AND status!='Closed'", (entity, eid)).fetchone()[0]
+    return db.execute("SELECT count(*) FROM review_remark WHERE entity=? AND entity_id=? AND status NOT IN " + NOT_OPEN, (entity, eid)).fetchone()[0]
 
 
 def require_stage(db, entity, eid, stage):
@@ -209,7 +215,7 @@ def record(db, u, entity, eid, p):
     on_behalf = ""
     if stage in CHECKS:
         require(u["role"] in FINANCE, "An Accounts or Signatory login is needed for checking.")
-        if stage == "Second check":
+        if stage == "Second check" and u["role"] != "Signatory":
             first = next((s for s in steps(db, entity, eid) if s["stage"] == "First check"), None)
             require(not first or first["person"] != u["id"], "The second check must be done by someone other than the first checker.")
     else:
@@ -251,7 +257,7 @@ def _can_see(db, u, info):
 def remarks(db, entity, eid):
     return rows(db, "SELECT r.*,coalesce(a.name,'') by_name,coalesce(b.name,'') reply_name,coalesce(c.name,'') closed_name FROM review_remark r "
                     "LEFT JOIN person a ON a.id=r.person LEFT JOIN person b ON b.id=r.reply_by LEFT JOIN person c ON c.id=r.closed_by "
-                    "WHERE r.entity=? AND r.entity_id=? ORDER BY r.status='Closed', r.id DESC", (entity, eid))
+                    "WHERE r.entity=? AND r.entity_id=? ORDER BY r.status IN " + NOT_OPEN + ", r.id DESC", (entity, eid))
 
 
 def add_remark(db, u, entity, eid, p):
@@ -262,15 +268,21 @@ def add_remark(db, u, entity, eid, p):
     require(kind in REMARK_KINDS, "Choose what kind of remark this is.")
     text = clean(p.get("text"), 1000)
     require(len(text) >= 3, "Type the remark.")
+    note_only = kind == CHECKED
+    stage = (current_stage(db, entity, eid, info) or "") if note_only else ""
     rid = insert(db, "review_remark", entity=entity, entity_id=eid, row_ref=clean(p.get("row_ref"), 200), kind=kind, text=text,
-                 person=u["id"], at=now(), status="Open")
-    _log(db, u, entity, eid, f"Remark added: {kind}", (f"{clean(p.get('row_ref'), 200)}: " if p.get("row_ref") else "") + text)
+                 person=u["id"], at=now(), status="Note" if note_only else "Open", stage=stage)
+    ref = f"{clean(p.get('row_ref'), 200)}: " if p.get("row_ref") else ""
+    if note_only:
+        _log(db, u, entity, eid, "Check note", (f"{stage}: " if stage else "") + ref + text)
+    else:
+        _log(db, u, entity, eid, f"Remark added: {kind}", ref + text)
     return dict(id=rid)
 
 
 def reply_remark(db, u, rid, p):
     r = one(db, "SELECT * FROM review_remark WHERE id=?", (rid,))
-    require(r["status"] != "Closed", "This remark is already closed.")
+    require(r["status"] not in ("Closed", "Note"), "This remark is already closed." if r["status"] == "Closed" else "A check note needs no answer.")
     info = sheet(db, r["entity"], r["entity_id"])
     require(u["role"] in FINANCE or (u["role"] == "PCS" and info["coordinator"] == u["id"]), "An Accounts login is needed to answer a remark.")
     text = clean(p.get("text"), 1000)
@@ -282,7 +294,7 @@ def reply_remark(db, u, rid, p):
 
 def close_remark(db, u, rid, p):
     r = one(db, "SELECT * FROM review_remark WHERE id=?", (rid,))
-    require(r["status"] != "Closed", "This remark is already closed.")
+    require(r["status"] not in ("Closed", "Note"), "This remark is already closed." if r["status"] == "Closed" else "A check note is not open, so there is nothing to close.")
     require(u["role"] == "Signatory" or r["person"] == u["id"], "Only the person who wrote the remark, or a Signatory, can close it.")
     note = clean(p.get("note"), 500)
     db.execute("UPDATE review_remark SET status='Closed',closed_by=?,closed_at=?,close_note=? WHERE id=?", (u["id"], now(), note, rid))
@@ -322,7 +334,7 @@ def state(db, u, entity, eid):
                coordinator=at == COORD and (u["role"] in FINANCE or (u["role"] == "PCS" and info["coordinator"] == u["id"])),
                approve=u["role"] == "Signatory" and at == SIGN,
                remark=u["role"] in FINANCE or u["role"] == "PCS")
-    if at == "Second check" and u["role"] in FINANCE:
+    if at == "Second check" and u["role"] == "Accounts":
         first = by_stage.get("First check")
         if first and first["person"] == u["id"]:
             can["check"] = False
@@ -385,7 +397,7 @@ def notices(db, u):
     """Open remarks and late or waiting reviews, for the bell at the top of every screen."""
     require(u["role"] in FINANCE or u["role"] in ("PCS", "Auditor"), "Sign in to see notices.")
     items = []
-    for r in rows(db, "SELECT r.*,coalesce(a.name,'') by_name FROM review_remark r LEFT JOIN person a ON a.id=r.person WHERE r.status!='Closed' ORDER BY r.id DESC"):
+    for r in rows(db, "SELECT r.*,coalesce(a.name,'') by_name FROM review_remark r LEFT JOIN person a ON a.id=r.person WHERE r.status NOT IN " + NOT_OPEN + " ORDER BY r.id DESC"):
         try:
             info = sheet(db, r["entity"], r["entity_id"])
         except ValueError:

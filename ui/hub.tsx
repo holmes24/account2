@@ -32,7 +32,7 @@ export function ApprovalHub({openWage,openExpense}:any){
  ];
  const drafts=wc.filter(c=>c.status==='Draft').length+fs.filter((x:any)=>x.state==='Draft').length;
  return <Section title="Wage sheets and supervisor expenses waiting for approval" sub="Select a sheet to open its details and review the approval actions.">
-  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period'},{key:'amount',label:'Amount',money:true},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
+  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',money:true},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
    empty="Nothing is waiting for approval right now."/>
   {drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not yet sent for approval. Drafts are finished on the Wages and Expenses pages.</Note>}
  </Section>;
@@ -50,12 +50,14 @@ export function PaymentHub({go,user,openWage}:any){
  const {wc,wp,fs,ready,reloadSupervisors}=useWork();
  if(!ready)return null;
  const wages=wc.filter(c=>c.status==='Approved').map(c=>{const p=wp[c.id]||{};const paid=Number(p.paid_amount||0);return {id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type,who:c.ulb,period:period(c.period_from,c.period_to),approved:c.total,paid:String(paid),left:String(Math.max(Number(c.total)-paid,0)),state:p.state||'Unpaid',sort:c.period_from}});
- const sups=fs.filter((x:any)=>['Unpaid','Part paid','Paid'].includes(x.state)).map((x:any)=>({sheet:x.id,id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expenses',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),approved:x.approved_amount||x.payable,paid:x.paid||'0',left:x.balance||'0',state:x.state,sort:x.period_start}));
+ const sups=fs.filter((x:any)=>['Unpaid','Part paid','Paid'].includes(x.state)).map((x:any)=>({sheet:x.id,id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expenses',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),approved:x.approved_amount||x.payable,paid:x.paid||'0',left:x.balance||'0',owes:x.status==='Approved'&&!Number(x.approved_amount)?x.owes:'0',sort:x.period_start,
+  // Approved with nothing to pay (the advance covered it, or more): settled, not "paid".
+  state:x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?(Number(x.owes)>0?`Nothing to pay · supervisor owes ${inr(x.owes)}`:'Nothing to pay (advance covered it)'):x.state}));
  const rows=[...wages,...sups];
  const tot=(k:string)=>String(rows.reduce((a:number,r:any)=>a+Number(r[k]||0),0));
  return <Section title="Wages and supervisor expenses: paid and still to pay" sub="Open a wage sheet to pay its remaining workers, or select a supervisor expense sheet to record a payment.">
   <div className="kpis three"><div className="kpi"><small>Approved</small><b>{inr(tot('approved'))}</b></div><div className="kpi"><small>Paid</small><b>{inr(tot('paid'))}</b></div><div className="kpi"><small>Still to pay</small><b>{inr(tot('left'))}</b></div></div>
-  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):select(r.sheet)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',money:true},{key:'state',label:'Payment'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
+  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):select(r.sheet)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',num:true,render:(r:any)=>Number(r.owes)>0?<b style={{color:'#b42318'}} title="The supervisor owes this. It stays on Advances and is not counted in the totals above.">− {inr(r.owes)}</b>:inr(r.left)},{key:'state',label:'Payment'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
    empty="No approved wage sheets or supervisor expense sheets yet."/>
   {selected&&<SupervisorPaymentDialog key={selected} id={selected} user={user} close={()=>select(null)} onChanged={reloadSupervisors}/>}
  </Section>;
