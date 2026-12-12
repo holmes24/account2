@@ -176,8 +176,6 @@ def add_advance(db, u, p):
     require(kind in ADVANCE_KINDS, "Choose an advance for expenses, an advance for QR payments, or an expense paid before its bill.")
     mode = sp.pay_mode(p.get("mode"), default="") if p.get("mode") else ""
     reference = clean(p.get("reference"), 100)
-    if mode and mode != "Cash":
-        require(reference, f"Enter the {sp.REF_LABEL[mode]} of this {mode.lower()} payment.")
     note = clean(p.get("note"), 500)
     if kind == "Paid before bill":
         require(len(note) >= 3, "Say what was paid for, so the bill can be matched later (for example: hotel at Panvel, 3 nights).")
@@ -255,8 +253,6 @@ def edit_advance(db, u, aid, p):
     require(kind in ADVANCE_KINDS, "Choose an advance for expenses, an advance for QR payments, or an expense paid before its bill.")
     mode = sp.pay_mode(p.get("mode"), default="") if p.get("mode") else ""
     reference = clean(p.get("reference"), 100)
-    if mode and mode != "Cash":
-        require(reference, f"Enter the {sp.REF_LABEL[mode]} of this {mode.lower()} payment.")
     note = clean(p.get("note"), 500)
     if kind == "Paid before bill":
         require(len(note) >= 3, "Say what was paid for, so the bill can be matched later.")

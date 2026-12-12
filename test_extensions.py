@@ -734,7 +734,6 @@ class BankDetails(WageComparisons):
             if head and isinstance(values[0], int):
                 rec = dict(zip(head, row))
                 if rec["WORKING STAFF NAME"].value == "Up One":
-                    rec["UTR / REFERENCE"].value = "UPL0001"
                     rec["PAID ON"].value = "14.4.26"
         out = io.BytesIO(); book.save(out)
         doc = self.upload("filled.xlsx", out.getvalue(), self.acct)
@@ -1154,7 +1153,7 @@ class SupervisorExpenses(Base):
         names = [c.value for c in ws[head]]
         row = next(r for r in ws.iter_rows(min_row=head + 1) if r[names.index("SHEET ID")].value == sid)
         self.assertEqual(row[names.index("AMOUNT")].value, 300)
-        row[names.index("UTR / REFERENCE")].value = "FSUTR0003"; row[names.index("PAID ON")].value = "12.9.26"
+        row[names.index("PAID ON")].value = "12.9.26"
         out = io.BytesIO(); book.save(out)
         doc = self.upload("fs-filled.xlsx", out.getvalue(), self.acct)
         self.assertIn("Expenses > Pay supervisors", self.acct.post("/api/wage-payments/import", json=dict(document=doc)).json()["detail"])
@@ -1302,9 +1301,8 @@ class SupervisorExpenses(Base):
         self.assertEqual((s["lines"][0]["details"]["bill_pending"], s["bills_awaited"]), (True, 1))
         # Pay now, settle later: money given before the sheet is an advance of kind "Paid before bill".
         self.assertIn("what was paid for", self.acct.post("/api/supervisor-expenses/advances", json=dict(supervisor=sup, date="2026-10-02", amount="600", kind="Paid before bill")).json()["detail"])
-        self.assertIn("UPI transaction ID", self.acct.post("/api/supervisor-expenses/advances", json=dict(supervisor=sup, date="2026-10-02", amount="600", mode="UPI")).json()["detail"])
         paid_now = self.ok(self.acct.post("/api/supervisor-expenses/advances", json=dict(supervisor=sup, date="2026-10-02", amount="600", kind="Paid before bill",
-                                                                                       mode="UPI", reference="UPI998877", note="Hotel at Panvel, paid on the spot")))["id"]
+                                                                                       mode="UPI", note="Hotel at Panvel, paid on the spot")))["id"]
         cash_adv = self.ok(self.acct.post("/api/supervisor-expenses/advances", json=dict(supervisor=sup, date="2026-09-01", amount="300", mode="Cash")))["id"]
         items = {a["id"]: a for a in self.ok(self.acct.get(f"/api/supervisor-expenses/advances?supervisor={sup}"))["items"]}
         self.assertEqual((items[paid_now]["kind"], items[paid_now]["mode"], items[cash_adv]["mode"]), ("Paid before bill", "UPI", "Cash"))
@@ -1322,11 +1320,10 @@ class SupervisorExpenses(Base):
         self.assertIn("bank account", self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-06", items=[dict(sheet=first, utr="UTR12345")])).json()["detail"])
         self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-06", mode="Barter", items=[dict(sheet=first)])).status_code, 400)
         self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-06", mode="Cash", paid_to="Mode Sup", items=[dict(sheet=first, amount="200")])))
-        self.assertIn("UPI transaction ID", self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-07", mode="UPI", items=[dict(sheet=first)])).json()["detail"])
-        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-07", mode="UPI", paid_from="GPay", items=[dict(sheet=first, utr="upi 4455 6677")])))
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-07", mode="UPI", paid_from="GPay", items=[dict(sheet=first)])))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{first}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["paid"]), ("Paid", "440"))
-        self.assertEqual([(x["mode"], x["utr"], x["holder"]) for x in s["pay"]["payments"]], [("Cash", "", "Mode Sup"), ("UPI", "UPI44556677", "Mode Sup")])
+        self.assertEqual([(x["mode"], x["utr"], x["holder"]) for x in s["pay"]["payments"]], [("Cash", "", "Mode Sup"), ("UPI", "", "Mode Sup")])
         self.assertIn("by Cash", " ".join(str(h["detail"]) for h in s["history"]))
         listed = self.ok(self.acct.get("/api/supervisor-payments?mode=UPI"))["items"]
         self.assertEqual([x["sheet"] for x in listed if x["sheet"] == first], [first])
@@ -1953,9 +1950,9 @@ class ProcessSheetDec2026(Base):
         self.assertEqual(cell(ra, "MERGED NARRATION"), f"BACK-DATED PLATES FROM 3.11.26 TO 5.11.26 (5@8) FOR RAVI PAWAR - KARJAT - BP-{a:05d} - BACK-DATED PLATES")
         self.assertEqual(cell(rb, "BANK HOLDER NAME"), "BANK DETAILS MISSING")
         # Fill both UTRs and upload: the entry without a bank account is skipped, the other is paid with the account copied.
-        ws.cell(ra, names.index("UTR / REFERENCE") + 1).value = "YESB0001"
         ws.cell(ra, names.index("PAID ON") + 1).value = "21.11.26"
-        ws.cell(rb, names.index("UTR / REFERENCE") + 1).value = "YESB0002"
+        self.assertNotIn("UTR / REFERENCE", names)
+        ws.cell(rb, names.index("PAID ON") + 1).value = "21.11.26"
         out = BytesIO(); book.save(out)
         doc = self.upload("bp.xlsx", out.getvalue(), client=self.acct)
         self.assertIn("back-dated", self.acct.post("/api/wage-payments/import", json=dict(document=doc)).json()["detail"], "Wrong upload place is named")
@@ -1964,7 +1961,7 @@ class ProcessSheetDec2026(Base):
         self.assertIn("bank account", pre["skipped"][0]["reason"])
         self.ok(self.acct.post("/api/wage-registers/backdated/import", json=dict(document=doc, commit=True)))
         row = next(x for x in self.ok(self.acct.get("/api/wage-registers/backdated"))["items"] if x["id"] == a)
-        self.assertEqual((row["status"], row["reference"], row["paid_on"], row["paid_account"], row["holder"]), ("Paid", "YESB0001", "2026-11-21", "5566778899", "Sita Pawar"))
+        self.assertEqual((row["status"], row["reference"], row["paid_on"], row["paid_account"], row["holder"]), ("Paid", "", "2026-11-21", "5566778899", "Sita Pawar"))
         self.assertEqual(self.acct.post(f"/api/wage-registers/backdated/{a}", json=dict(action="bank", beneficiary=None)).status_code, 400, "Paid entry keeps its account")
         # By hand, once the bank account is picked; cancel puts it back to approved.
         self.ok(self.acct.post(f"/api/wage-registers/backdated/{b}", json=dict(action="bank", beneficiary=kid)))
@@ -1992,7 +1989,6 @@ class ProcessSheetDec2026(Base):
         cell = lambda name: ws.cell(at, names.index(name) + 1).value
         self.assertEqual((cell("BANK HOLDER NAME"), cell("AMOUNT"), cell("PARTICULARS")), ("Kiran More", 54, "BACK-DATED PLATES FROM 5.10.26 (9@6)"))
         self.assertIn(f"BP-{bid:05d}", cell("MERGED NARRATION"))
-        ws.cell(at, names.index("UTR / REFERENCE") + 1).value = "YESB7001"
         ws.cell(at, names.index("PAID ON") + 1).value = "21.10.26"
         out = BytesIO(); book.save(out)
         doc = self.upload("weekly.xlsx", out.getvalue(), client=self.acct)
@@ -2000,11 +1996,11 @@ class ProcessSheetDec2026(Base):
         self.assertIn(f"BP-{bid:05d}", [x["payee"] for x in pre["ready"]])
         self.ok(self.acct.post("/api/wage-payments/import", json=dict(document=doc, commit=True)))
         paid = self.ok(self.acct.get("/api/wage-payments?wage_type=Back-dated plates"))["items"]
-        self.assertEqual([(x["backdated"], x["utr"], x["holder"]) for x in paid if x["backdated"] == bid], [(bid, "YESB7001", "Kiran More")])
+        self.assertEqual([(x["backdated"], x["utr"], x["holder"]) for x in paid if x["backdated"] == bid], [(bid, "", "Kiran More")])
         self.assertTrue(any(x.get("backdated") == bid for x in self.ok(self.acct.get("/api/wage-payments"))["items"]), "Shows with the other wages")
         self.assertEqual(self.acct.get("/api/wage-payments/xlsx").status_code, 200)
         row = next(x for x in self.ok(self.acct.get("/api/wage-registers/backdated"))["items"] if x["id"] == bid)
-        self.assertEqual((row["status"], row["reference"]), ("Paid", "YESB7001"), "And on the Back-dated plates tab")
+        self.assertEqual((row["status"], row["reference"]), ("Paid", ""), "And on the Back-dated plates tab")
 
     def test_coordinator_login_sees_only_own_sheets(self):
         r = self.coord.get("/api/review/notices")

@@ -270,7 +270,7 @@ def claim_action(db,u,cid,p):
 def record_payment(db,u,p):
     finance(u)
     typ=p.get("type"); require(typ in {"Advance issued","Company QR","Bank payment","Employee paid"},"Choose a payment type.")
-    ref="".join(clean(p.get("ref")).upper().split()); require(len(ref)>=3,"Enter a unique bank, voucher or QR reference.")
+    ref="".join(clean(p.get("ref")).upper().split()) or "INT-"+secrets.token_hex(8).upper(); require(len(ref)>=3,"Enter a unique bank, voucher or QR reference.")
     who=p["person"]; when=day(p["date"]); n=amount(p["amount"],True)
     desc=clean(p.get("purpose")); require(desc,"Enter the payment purpose.")
     ben=p.get("beneficiary") or None

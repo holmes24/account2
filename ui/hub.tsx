@@ -94,8 +94,8 @@ export function NextSteps({go,role,claimsToReview=0}:any){
   if(docsToCheck)tasks.push({who:'Accounts',text:`Check ${n(docsToCheck,'uploaded file','uploaded files')}`,where:['Document inbox'],button:'Open uploaded files'});
   if(fsDraft)tasks.push({who:'Accounts',text:`Finish ${n(fsDraft,'supervisor expense sheet','supervisor expense sheets')} and press “Send for checking”`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
   if(wcDraft)tasks.push({who:'Accounts',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')} and send ${wcDraft===1?'it':'them'}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
-  if(fsToPay)tasks.push({who:'Accounts',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, then type the UTR`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
-  if(wcToPay)tasks.push({who:'Accounts',text:`Pay ${n(wcToPay,'approved wage sheet','approved wage sheets')}, then type the UTR`,where:['Wages','Paid wages'],button:'Open paid wages'});
+  if(fsToPay)tasks.push({who:'Accounts',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, then mark paid`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
+  if(wcToPay)tasks.push({who:'Accounts',text:`Pay ${n(wcToPay,'approved wage sheet','approved wage sheets')}, then mark paid`,where:['Wages','Paid wages'],button:'Open paid wages'});
  }
  if(role==='Signatory'&&(waitSign||claimsToReview))tasks.unshift({who:'Signatory',text:`Approve ${n(waitSign+claimsToReview,'sheet or claim','sheets and claims')} waiting for you`,where:['Approvals'],button:'Open approvals'});
  if(role==='PCS'&&waitPC)tasks.push({who:'PC',text:`Confirm ${n(waitPC,'wage sheet','wage sheets')} sent to you`,where:['Wages','Scanify wages'],button:'Open wage sheets'});

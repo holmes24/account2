@@ -42,6 +42,8 @@ def migrate(db):
 
 def _utr(value):
     text = re.sub(r"\s", "", str(value or "")).upper()
+    if not text:
+        return ""
     require(4 <= len(text) <= 40 and re.fullmatch(r"[A-Z0-9/_\-.]+", text or "-"),
             "Enter the UTR / reference number (4 to 40 letters or digits).")
     return text
@@ -82,7 +84,7 @@ def mark_paid(db, u, p, source="Manual"):
         require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (pid,)).fetchone(), f"{who} is already marked paid.")
         utr = _utr(item.get("utr"))
         clash = db.execute("SELECT w.id,y.name FROM wage_payment w JOIN wage_comparison_payee y ON y.id=w.payee "
-                           "WHERE w.utr=? AND w.reversed IS NULL AND w.batch!=? LIMIT 1", (utr, batch)).fetchone()
+                           "WHERE w.utr<>'' AND w.utr=? AND w.reversed IS NULL AND w.batch!=? LIMIT 1", (utr, batch)).fetchone()
         require(not clash, f"UTR {utr} is already recorded for {clash['name']}. Check the reference." if clash else "")
         wid = insert(db, "wage_payment", payee=pid, comparison=y["comparison"], batch=batch, amount=y["amount"], paid_on=paid_on,
                      utr=utr, paid_from=paid_from, beneficiary=y["beneficiary"], holder=y["holder"] or "", account_no=y["account_no"] or "",
@@ -210,7 +212,7 @@ def _read_sheet(raw):
         rec = dict(zip(head, cells))
         if str(rec.get("PAYEE ID", "")).strip().isdigit() or re.fullmatch(r"BP-\d+", str(rec.get("PAYEE ID", "")).strip().upper()):
             out.append(rec)
-    require(head, "This is not a FieldLedger bank payment sheet. Download the sheet from the app, fill in the UTR column, and upload it.")
+    require(head, "This is not a FieldLedger bank payment sheet. Download the sheet from the app, fill in the PAID ON column, and upload it.")
     return out
 
 
@@ -255,7 +257,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
         pid = int(str(r["PAYEE ID"]).strip())
         name = str(r.get("WORKING STAFF NAME") or r.get("WORKING STAFF") or f"Payee {pid}")
         utr = re.sub(r"\s", "", str(r.get("UTR / REFERENCE", "") or "")).upper()
-        if not utr:
+        if not utr and not str(r.get("PAID ON") or "").strip():
             continue
         row = dict(payee=pid, name=name, utr=utr, amount="", paid_on="", paid_from="", reason="")
         try:
@@ -270,7 +272,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
             require(y["status"] == "Approved", "Wage sheet is not approved.")
             require(y["beneficiary"] and y["account_no"], "No bank details assigned.")
             require(not db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (pid,)).fetchone(), "Already marked paid.")
-            used = db.execute("SELECT 1 FROM wage_payment WHERE utr=? AND reversed IS NULL", (utr,)).fetchone()
+            used = db.execute("SELECT 1 FROM wage_payment WHERE utr<>'' AND utr=? AND reversed IS NULL", (utr,)).fetchone()
             require(not used, f"UTR {utr} is already recorded.")
             ready.append(row)
         except (ValueError, LookupError, ArithmeticError) as e:

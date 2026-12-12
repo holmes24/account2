@@ -23,7 +23,7 @@ export default function PayFlow() {
 }
 
 function Steps({ at }: { at: number }) {
-  const names = ['Choose who is paid', 'Bank reference', 'Done'];
+  const names = ['Choose who is paid', 'Payment details', 'Done'];
   return (
     <div className="flow" aria-label={`Step ${at + 1} of 3`}>
       {names.map((n, i) => (
@@ -46,9 +46,6 @@ function WagePay({ id }: { id: number }) {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [paidOn, setPaidOn] = useState(todayISO());
   const [paidFrom, setPaidFrom] = useState('');
-  const [bulk, setBulk] = useState(true);
-  const [utr, setUtr] = useState<Record<number, string>>({});
-  const [oneUtr, setOneUtr] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const unpaid = useMemo(() => (payees.data || []).filter((p) => !p.payment), [payees.data]);
@@ -59,8 +56,7 @@ function WagePay({ id }: { id: number }) {
   const s = sheet.data;
   const submit = async () => {
     setError('');
-    const items = chosen.map((p) => ({ payee: p.id, utr: bulk ? oneUtr : utr[p.id] || '' }));
-    if (items.some((i) => !i.utr.trim())) return setError('Enter the bank reference (UTR) for every payee.');
+    const items = chosen.map((p) => ({ payee: p.id }));
     setBusy(true);
     try {
       await api('wage-payments', { paid_on: paidOn, paid_from: paidFrom, items });
@@ -95,24 +91,18 @@ function WagePay({ id }: { id: number }) {
           )}
           <div className="panel-body row spread" style={{ borderTop: '1px solid var(--line)' }}>
             <span className="muted">{chosen.length} selected</span>
-            <Button variant="primary" disabled={!chosen.length} onClick={() => setStep(1)}>Next: bank reference</Button>
+            <Button variant="primary" disabled={!chosen.length} onClick={() => setStep(1)}>Next: payment details</Button>
           </div>
         </Panel>
       )}
       {step === 1 && (
-        <Panel title="Bank reference" sub={`${chosen.length} payee${chosen.length === 1 ? '' : 's'}. The total is checked by the server against each payee’s approved amount.`}>
+        <Panel title="Payment details" sub={`${chosen.length} payee${chosen.length === 1 ? '' : 's'}. The total is checked by the server against each payee’s approved amount.`}>
           <div className="stack" style={{ maxWidth: 560 }}>
             {error && <Notice tone="danger">{error}</Notice>}
             <div className="grid-2">
               <Field label="Paid on">{(i) => <Input id={i} type="date" value={paidOn} max={todayISO()} onChange={(e) => setPaidOn(e.target.value)} />}</Field>
               <Field label="Paid from (bank / account)">{(i) => <Input id={i} value={paidFrom} onChange={(e) => setPaidFrom(e.target.value)} placeholder="e.g. Current account" />}</Field>
             </div>
-            <label className="row"><input type="checkbox" checked={bulk} onChange={(e) => setBulk(e.target.checked)} /> One bulk transfer (same UTR for everyone)</label>
-            {bulk ? (
-              <Field label="UTR / bank reference" hint="As shown on the bank statement.">{(i, d) => <Input id={i} aria-describedby={d} value={oneUtr} onChange={(e) => setOneUtr(e.target.value)} autoFocus />}</Field>
-            ) : chosen.map((p) => (
-              <Field key={p.id} label={`UTR for ${p.name} (${inr(p.amount)})`}>{(i) => <Input id={i} value={utr[p.id] || ''} onChange={(e) => setUtr({ ...utr, [p.id]: e.target.value })} />}</Field>
-            ))}
             <div className="row spread">
               <Button onClick={() => setStep(0)}>Back</Button>
               <Button variant="primary" loading={busy} onClick={submit}>Mark {chosen.length} paid</Button>
@@ -140,7 +130,6 @@ function ExpensePay({ id }: { id: number }) {
   const [paidOn, setPaidOn] = useState(todayISO());
   const [paidFrom, setPaidFrom] = useState('');
   const [mode, setMode] = useState('Bank transfer');
-  const [ref, setRef] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (q.isLoading) return <div className="panel"><Skeleton rows={6} /></div>;
@@ -151,7 +140,7 @@ function ExpensePay({ id }: { id: number }) {
     setError('');
     setBusy(true);
     try {
-      await api('supervisor-payments', { paid_on: paidOn, paid_from: paidFrom, mode, items: [{ sheet: s.id, utr: ref, amount: amount.trim() }] });
+      await api('supervisor-payments', { paid_on: paidOn, paid_from: paidFrom, mode, items: [{ sheet: s.id, amount: amount.trim() }] });
       await qc.invalidateQueries();
       setStep(2);
       toast('Payment recorded.');
@@ -170,19 +159,18 @@ function ExpensePay({ id }: { id: number }) {
             <p>Still to pay: <b className="num">{inr(bal)}</b></p>
             <Field label="Amount paid" hint="Leave empty to pay the full balance. Part payments are allowed.">{(i, d) => <Input id={i} aria-describedby={d} money value={amount} placeholder={bal ? inr(bal, { symbol: false }) : ''} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} />}</Field>
             <Field label="How paid">{(i) => <Select id={i} value={mode} onChange={(e) => setMode(e.target.value)}>{MODES.map((m) => <option key={m}>{m}</option>)}</Select>}</Field>
-            <div className="row spread"><Button onClick={() => nav(-1)}>Cancel</Button><Button variant="primary" onClick={() => setStep(1)}>Next: reference</Button></div>
+            <div className="row spread"><Button onClick={() => nav(-1)}>Cancel</Button><Button variant="primary" onClick={() => setStep(1)}>Next: payment details</Button></div>
           </div>
         </Panel>
       )}
       {step === 1 && (
-        <Panel title="Reference">
+        <Panel title="Payment details">
           <div className="stack" style={{ maxWidth: 560 }}>
             {error && <Notice tone="danger">{error}</Notice>}
             <div className="grid-2">
               <Field label="Paid on">{(i) => <Input id={i} type="date" value={paidOn} max={todayISO()} onChange={(e) => setPaidOn(e.target.value)} />}</Field>
               <Field label="Paid from">{(i) => <Input id={i} value={paidFrom} onChange={(e) => setPaidFrom(e.target.value)} placeholder="Bank account or GPay" />}</Field>
             </div>
-            <Field label={mode === 'Cash' ? 'Voucher / receipt number' : mode === 'Cheque' ? 'Cheque number' : 'UTR / UPI reference'}>{(i) => <Input id={i} value={ref} onChange={(e) => setRef(e.target.value)} autoFocus />}</Field>
             <p className="muted">You are recording <b>{amount ? inr(amount) : inr(bal)}</b> paid to {s.name} by {mode.toLowerCase()}.</p>
             <div className="row spread"><Button onClick={() => setStep(0)}>Back</Button><Button variant="primary" loading={busy} onClick={submit}>Record payment</Button></div>
           </div>

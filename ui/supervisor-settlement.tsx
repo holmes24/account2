@@ -23,7 +23,6 @@ export function AdvanceForm({supervisor,name,close,saved,kind='Advance',existing
    <L label="Date paid"><input type="date" value={p.date} onChange={e=>P({...p,date:e.target.value})}/></L>
    <L label="Amount (₹)"><input inputMode="decimal" value={p.amount} onChange={e=>P({...p,amount:e.target.value})} placeholder="e.g. 2000"/></L>
    <L label="How paid"><select value={p.mode} onChange={e=>P({...p,mode:e.target.value})}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
-   <L label={REF_LABEL[p.mode]}><input value={p.reference} onChange={e=>P({...p,reference:e.target.value.toUpperCase()})}/></L>
    <L label="Paid from (optional)"><input value={p.paid_from} onChange={e=>P({...p,paid_from:e.target.value})} placeholder="e.g. YES BANK, office cash"/></L>
    <L label={now?'What was paid for':qrAdv?'QR payments for (what and which days)':'Note (optional)'} wide><input value={p.note} onChange={e=>P({...p,note:e.target.value})} placeholder={now?'e.g. hotel at Panvel, 3 nights':qrAdv?'e.g. daily auto and xerox by QR, 1 to 7 Dec':'e.g. for Nagpur trip'}/></L>
    {existing&&<L label="Reason for edit" wide><input value={p.reason} onChange={e=>P({...p,reason:e.target.value})} placeholder="e.g. corrected amount or date"/></L>}
@@ -173,7 +172,6 @@ export function AdvancesSection({canWrite,supervisors,open}:any){
     <L label="Returned on"><input type="date" value={ret.rdate||today()} onChange={e=>Ret({...ret,rdate:e.target.value})}/></L>
     <L label="Amount returned (₹)"><input inputMode="decimal" value={ret.amount} onChange={e=>Ret({...ret,amount:e.target.value})} placeholder={`${ret.adv.outstanding} (all)`}/></L>
     <L label="How returned"><select value={ret.mode} onChange={e=>Ret({...ret,mode:e.target.value})}>{PAY_MODES.map(m=><option key={m}>{m}</option>)}</select></L>
-    <L label="Reference (optional)"><input value={ret.reference} onChange={e=>Ret({...ret,reference:e.target.value})}/></L>
    </div><ErrorText e={rerr}/></div>
    <footer><button className="soft" onClick={()=>Ret(null)}>Cancel</button><button className="primary" onClick={async()=>{RE('');try{await api(`supervisor-expenses/advances/${ret.adv.id}/return`,{date:ret.rdate||today(),amount:ret.amount,mode:ret.mode,reference:ret.reference});Ret(null);await load()}catch(x:any){RE(x.message)}}}>Save</button></footer>
   </Modal>}

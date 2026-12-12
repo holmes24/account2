@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS fs_payment(
  reversed TEXT, reversed_by INTEGER REFERENCES person, reverse_reason TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_fs_payment_sheet ON fs_payment(sheet);
 CREATE INDEX IF NOT EXISTS ix_fs_payment_utr ON fs_payment(utr);
+CREATE TABLE IF NOT EXISTS fs_import_row(payment INTEGER PRIMARY KEY REFERENCES fs_payment, digest TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_fs_import_digest ON fs_import_row(digest);
 CREATE INDEX IF NOT EXISTS ix_fs_payment_date ON fs_payment(paid_on);
 """
 # How money reached the supervisor. Only a bank transfer needs the saved bank account.
@@ -459,7 +461,7 @@ def counts(db, u):
 
 HEAD = ["Sr. No", "PC NAME", "FIELD SUPERVISOR", "SUPERVISOR ID", "ULB", "EXPENSE PERIOD", "CLAIMED", "DEDUCTIONS", "ADVANCE ADJUSTED", "PAID BY COMPANY QR",
         "APPROVED AMOUNT", "ALREADY PAID", "", "BANK HOLDER NAME", "RELATION", "ACCOUNT NUMBER", "IFSC CODE", "BANK", "AMOUNT",
-        "PARTICULARS", "PAID FROM (BANK/GPAY)", "REMARK", "UTR / REFERENCE", "PAID ON", "PAYMENT STATUS", "SHEET ID", "MERGED NARRATION"]
+        "PARTICULARS", "PAID FROM (BANK/GPAY)", "REMARK", "PAID ON", "PAYMENT STATUS", "SHEET ID", "MERGED NARRATION"]
 WORK_COLUMNS = 12
 
 
@@ -498,7 +500,7 @@ def _write(title, subtitle, items, paid_from, remark):
     sheet.append([title])
     sheet["A1"].font = Font(bold=True, size=14)
     sheet.append([subtitle])
-    sheet.append(["Expense details on the left, bank details on the right. After paying, fill UTR / REFERENCE and PAID ON (yellow). "
+    sheet.append(["Expense details on the left, bank details on the right. After paying, fill PAID ON (yellow). "
                   "For a part payment, change AMOUNT to what was paid. Then upload this file in Expenses > Pay supervisors. Do not change SHEET ID."])
     sheet.append([])
     sheet.append(HEAD)
@@ -519,12 +521,10 @@ def _write(title, subtitle, items, paid_from, remark):
         sheet.append([n, safe(r["pc"]), safe(r["name"]), r["code"], safe(r["ulb"]), r["period"], r["claimed"], r["over"] or None, r["adv"] or None, r["qr"] or None,
                       r["approved"], r["already"] or None, "", safe(r["holder"]) if not r["missing"] else "BANK DETAILS MISSING", r["relation"],
                       r["account"], r["ifsc"], safe(r["bank"]), r["amount"], safe(r["particulars"]), safe(paid_from), safe(remark),
-                      "", "", r["state"], r["id"], safe(merged(r["particulars"], r["ulb"], r["code"], remark))])
+                      "", r["state"], r["id"], safe(merged(r["particulars"], r["ulb"], r["code"], remark))])
         row = sheet.max_row
         sheet.cell(row, 16).number_format = "@"
-        sheet.cell(row, 23).number_format = "@"
-        for col in (23, 24):
-            sheet.cell(row, col).fill = yellow
+        sheet.cell(row, 23).fill = yellow
         for col in range(1, len(HEAD) + 1):
             if HEAD[col - 1]:
                 sheet.cell(row, col).border = Border(top=thin, bottom=thin, left=thin, right=thin)
@@ -538,7 +538,7 @@ def _write(title, subtitle, items, paid_from, remark):
         cell.font = Font(bold=True)
     sheet.append([])
     sheet.append(["", "", "Checked by: Account Dept.", "", "", "", "", "", "", "Approved by: " + ", ".join(sorted(approvers))])
-    widths = [6, 18, 24, 12, 18, 22, 10, 11, 11, 11, 11, 10, 2, 26, 10, 20, 13, 24, 11, 40, 16, 14, 22, 11, 13, 9, 60]
+    widths = [6, 18, 24, 12, 18, 22, 10, 11, 11, 11, 11, 10, 2, 26, 10, 20, 13, 24, 11, 40, 16, 14, 11, 13, 9, 60]
     for i, w in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(i)].width = w
     sheet.freeze_panes = sheet.cell(top + 1, 4)
@@ -598,7 +598,7 @@ def _read_sheet(raw):
         rec = dict(zip(head, cells))
         if str(rec.get("SHEET ID", "")).strip().isdigit():
             out.append(rec)
-    require(head, "This is not a FieldLedger supervisor bank payment sheet. Download it from Expenses > Pay supervisors, fill in the UTR column, and upload it.")
+    require(head, "This is not a FieldLedger supervisor bank payment sheet. Download it from Expenses > Pay supervisors, fill in the PAID ON column, and upload it.")
     return out
 
 
@@ -615,11 +615,14 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
     for r in records:
         sid = int(str(r["SHEET ID"]).strip())
         utr = re.sub(r"\s", "", str(r.get("UTR / REFERENCE", "") or "")).upper()
-        if not utr:
+        if not utr and not str(r.get("PAID ON") or "").strip():
             continue
         row = dict(sheet=sid, name=str(r.get("FIELD SUPERVISOR") or f"Sheet {sid}"), period=str(r.get("EXPENSE PERIOD") or ""), utr=utr,
                    amount="", balance="", paid_on="", paid_from="", reason="", part=False)
         try:
+            if not utr:
+                prior = db.execute("SELECT 1 FROM fs_import_row i JOIN fs_payment p ON p.id=i.payment WHERE i.digest=? AND p.sheet=? AND p.reversed IS NULL", (doc["digest"], sid)).fetchone()
+                require(not prior, "This payment was already recorded from this file.")
             s = _payable(db, sid)
             row["name"], row["balance"] = s["name"], fmt(s["balance"])
             amount = r.get("AMOUNT")
@@ -632,7 +635,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
             require(s["account_no"], "No bank account chosen for this supervisor.")
             require(s["balance"] > 0, "Already fully paid.")
             require(0 < amount <= s["balance"], f"Amount {_inr(amount)} is more than the {_inr(s['balance'])} still to pay.")
-            require(not db.execute("SELECT 1 FROM fs_payment WHERE utr=? AND reversed IS NULL", (utr,)).fetchone(), f"UTR {utr} is already recorded.")
+            require(not db.execute("SELECT 1 FROM fs_payment WHERE utr<>'' AND utr=? AND reversed IS NULL", (utr,)).fetchone(), f"UTR {utr} is already recorded.")
             ready.append(row)
         except (ValueError, LookupError, ArithmeticError) as e:
             row["reason"] = str(e) or "Not found."
@@ -646,6 +649,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
         for (paid_on, paid_from), group in groups.items():
             res = mark_paid(db, u, dict(paid_on=paid_on, paid_from=paid_from, note=f"Imported from {doc['name']}",
                                         items=[dict(sheet=x["sheet"], utr=x["utr"], amount=x["amount"]) for x in group]), source="Sheet upload")
+            db.executemany("INSERT INTO fs_import_row(payment,digest) VALUES (?,?)", [(pid, doc["digest"]) for pid in res["ids"]])
             count += res["count"]
             total += _d(res["total"])
         return dict(count=count, total=fmt(total), skipped=skipped)

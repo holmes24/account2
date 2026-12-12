@@ -24,7 +24,7 @@ const FLOW:{h:string,when:string,steps:Step[]}[]=[
  ]},
  {h:'5. Pay',when:'After approval',steps:[
   {title:'Download the bank payment sheet',text:'Wages: open the approved sheet. Supervisors: download the weekly sheet.',go:['Expenses','Pay supervisors'],label:'Expenses → Pay supervisors'},
-  {title:'Mark paid with the UTR',text:'Type the UTR on screen, or upload the paid sheet with UTRs filled in.',go:['Wages','Paid wages'],label:'Wages → Paid wages'},
+  {title:'Mark payments paid',text:'Select the paid rows on screen, or upload the sheet with the payment dates filled in.',go:['Wages','Paid wages'],label:'Wages → Paid wages'},
   {title:'Check what is still to pay',text:'Approved, paid and still-to-pay amounts in one table.',go:['Payments'],label:'Payments'},
  ]},
  {h:'6. Report and check',when:'Any time',steps:[
@@ -34,7 +34,7 @@ const FLOW:{h:string,when:string,steps:Step[]}[]=[
 ];
 const ROLES=[
  ['Project manager / PC','Sends field sheets and bills, confirms wage sheets when asked, and follows what is approved and paid on the Overview and Payments pages.'],
- ['Accountant','Types in supervisor bills, compares uploaded sheets, makes wage sheets, saves bank details and marks payments with UTRs.'],
+ ['Accountant','Types in supervisor bills, compares uploaded sheets, makes wage sheets, saves bank details and records payments.'],
  ['Finance / Signatory','Approves wage sheets, supervisor expense sheets and expense limits on the Approvals and Expense limits pages, and decides what is paid.'],
  ['Analyser / auditor','Reads reports on the Reports page and checks “Who did what”. Can download Excel and PDF but cannot change records.'],
 ];
@@ -43,7 +43,6 @@ const WORDS=[
  ['PC','Project Coordinator: the person responsible for a group of field supervisors.'],
  ['Field supervisor (FS)','Works in the field and claims expenses. Each gets a fixed code such as FS-0001.'],
  ['Signatory','The person who approves sheets and payments.'],
- ['UTR','The bank’s transfer reference number. A bank transfer needs it; UPI needs the UPI transaction ID, a cheque its number, and cash an optional voucher number.'],
  ['Settlement','The final payable on an expense sheet after cuts, advances and company-paid amounts.'],
  ['Expense limits (Rate master)','The expense limits used to flag lines. Flags never change an amount by themselves.'],
  ['Scanify','The scanning app the plate counts and FE work come from.'],

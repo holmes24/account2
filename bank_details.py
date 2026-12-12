@@ -278,7 +278,7 @@ def _sheet_rows(db, u, cid, remark=""):
 
 HEAD = ["Sr. No", "PC NAME", "WORKING STAFF", "TEAM / WORKER (sheet)", "H&M", "S&L", "D", "PLATES / UNITS", "RATE", "IN A/C", "PERIOD", "ULB", "",
         "WORKING STAFF NAME", "BANK HOLDER NAME", "RELATION", "ACCOUNT NUMBER", "IFSC CODE", "BANK", "AMOUNT", "PARTICULARS", "WORK PLACE",
-        "PAID FROM (BANK/GPAY)", "REMARK", "WAGE SHEET", "UTR / REFERENCE", "PAID ON", "PAYMENT STATUS", "PAYEE ID", "MERGED NARRATION"]
+        "PAID FROM (BANK/GPAY)", "REMARK", "WAGE SHEET", "PAID ON", "PAYMENT STATUS", "PAYEE ID", "MERGED NARRATION"]
 WORK_COLUMNS = 12
 
 
@@ -301,7 +301,7 @@ def _write(title, subtitle, groups, paid_from, remark):
     sheet.append([title])
     sheet["A1"].font = Font(bold=True, size=14)
     sheet.append([subtitle])
-    sheet.append(["Work details on the left, bank details on the right. After paying, fill UTR / REFERENCE and PAID ON (yellow), "
+    sheet.append(["Work details on the left, bank details on the right. After paying, fill PAID ON (yellow), "
                   "then upload this file in Wages > Paid wages to mark the rows paid. Do not change PAYEE ID."])
     sheet.append([])
     sheet.append(HEAD)
@@ -331,13 +331,11 @@ def _write(title, subtitle, groups, paid_from, remark):
                           safe(r["staff"]), safe(r["holder"]) if not r["missing"] else "BANK DETAILS MISSING", r["relation"],
                           r["account"], r["ifsc"], safe(r["bank"]), r["amount"], safe(r["particulars"]), safe(r["ulb"]),
                           safe(r["paid_from_actual"] or paid_from), safe(remark or ""), r["ref"],
-                          r["utr"], _short(r["paid_on"]) if r["paid_on"] else "", "PAID" if r["paid"] else "UNPAID", r["payee"], safe(merged(r["particulars"], r["ulb"], r["ref"], remark))])
+                          _short(r["paid_on"]) if r["paid_on"] else "", "PAID" if r["paid"] else "UNPAID", r["payee"], safe(merged(r["particulars"], r["ulb"], r["ref"], remark))])
             row = sheet.max_row
             sheet.cell(row, 17).number_format = "@"
-            sheet.cell(row, 26).number_format = "@"
             if not r["paid"]:
-                for col in (26, 27):
-                    sheet.cell(row, col).fill = PatternFill("solid", fgColor="FFF2CC")
+                sheet.cell(row, 26).fill = PatternFill("solid", fgColor="FFF2CC")
             for col in range(1, len(HEAD) + 1):
                 if HEAD[col - 1]:
                     sheet.cell(row, col).border = Border(top=thin, bottom=thin, left=thin, right=thin)
@@ -355,7 +353,7 @@ def _write(title, subtitle, groups, paid_from, remark):
     sheet.append(["", "", f"Payees: {n}" + (f" ({missing} missing bank details)" if missing else "")])
     sheet.append([])
     sheet.append(["", "", "Checked by: Account Dept.", "", "", "", "", "", "", "Approved by: " + ", ".join(sorted(approvers))])
-    widths = [6, 16, 26, 26, 7, 7, 5, 10, 7, 10, 18, 20, 2, 26, 26, 10, 20, 13, 26, 10, 46, 20, 14, 14, 11, 22, 11, 12, 9, 70]
+    widths = [6, 16, 26, 26, 7, 7, 5, 10, 7, 10, 18, 20, 2, 26, 26, 10, 20, 13, 26, 10, 46, 20, 14, 14, 11, 11, 12, 9, 70]
     for i, w in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(i)].width = w
     sheet.freeze_panes = sheet.cell(top + 1, 4)

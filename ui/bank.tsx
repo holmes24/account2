@@ -4,7 +4,7 @@ import {api} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const sumAmt=(xs:any[])=>xs.reduce((a,x)=>a+Number(x.amount||0),0);
-export function PaidChip({x,undo}:any){return <span className="paidchip"><span className="pill good"><CheckCircle2 size={12}/> Paid</span> <small>{ddmmyyyy(x.paid_on)} · UTR <b>{x.utr}</b>{x.paid_from?' · '+x.paid_from:''}</small>{undo&&<button className="textbtn small" onClick={undo} title="Cancel this payment"><Undo2 size={12}/>Cancel</button>}</span>}
+export function PaidChip({x,undo}:any){return <span className="paidchip"><span className="pill good"><CheckCircle2 size={12}/> Paid</span> <small>{ddmmyyyy(x.paid_on)}{x.utr&&<> · {x.utr}</>}{x.paid_from?' · '+x.paid_from:''}</small>{undo&&<button className="textbtn small" onClick={undo} title="Cancel this payment"><Undo2 size={12}/>Cancel</button>}</span>}
 async function undoPayment(id:number,who:string){const reason=window.prompt(`Cancel the payment to ${who}? They will show as unpaid again. Enter the reason (for example: returned by bank, wrong account).`);if(reason===null)return false;await api('wage-payments/'+id+'/reverse',{reason});return true}
 
 const RELATIONS=['Self','Family','Friend','Contractor','Other'];
@@ -36,7 +36,7 @@ function PeriodSheet(){
   </div>
   <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{if(!ready){e.preventDefault();E('Choose the from and to dates.');return}e.preventDefault();E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
   <ErrorText e={err}/>
-  <p className="muted small">Approved back-dated plates (Wages → Back-dated plates) are added at the end of the sheet, so one sheet pays both. Workers without a bank account or bank name show in red: add their bank details above first. After paying, type the UTR and payment date in the yellow columns, then upload the file under <b>Paid wages</b> to mark them paid.</p>
+  <p className="muted small">Approved back-dated plates (Wages → Back-dated plates) are added at the end of the sheet, so one sheet pays both. Workers without a bank account or bank name show in red: add their bank details above first. After paying, enter the payment date in the yellow column, then upload the file under <b>Paid wages</b> to mark them paid.</p>
  </Section>
 }
 
@@ -146,18 +146,17 @@ export function PayeeBank({c,changed}:any){
  const approved=c.status==='Approved';
  const payable=(list||[]).filter(p=>approved&&!p.payment&&p.beneficiary);
  const paidRows=(list||[]).filter(p=>p.payment);
- const [sel,Sel]=useState<number[]>([]),[utrs,U]=useState<any>({}),[paidOn,PO]=useState(today()),[bulk,BK]=useState(false),[bulkUtr,BU]=useState('');
+ const [sel,Sel]=useState<number[]>([]),[paidOn,PO]=useState(today());
  const [paidFrom,PF]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');
  const chosen=payable.filter(p=>sel.includes(p.id));
  const toggle=(id:number)=>Sel(sel.includes(id)?sel.filter(x=>x!==id):[...sel,id]);
  const markPaid=async()=>{
   if(!chosen.length)throw Error('Tick the payees that were paid.');
-  const items=chosen.map(p=>({payee:p.id,utr:bulk?bulkUtr:(utrs[p.id]||'')}));
-  const blank=items.filter(i=>!String(i.utr).trim());if(blank.length)throw Error(bulk?'Enter the UTR of the bulk transfer.':`Enter the UTR for ${blank.length} ticked payee(s).`);
+  const items=chosen.map(p=>({payee:p.id}));
   if(!window.confirm(`Mark ${chosen.length} payee(s) paid, total ₹${sumAmt(chosen).toLocaleString('en-IN')}, on ${ddmmyyyy(paidOn)} from ${paidFrom||'—'}?`))return;
   localStorage.setItem('fl-paid-from',paidFrom);
   const r=await api('wage-payments',{paid_on:paidOn,paid_from:paidFrom,items});
-  Sel([]);U({});BU('');M('');PM(`Marked ${r.count} payee(s) paid · ₹${Number(r.total).toLocaleString('en-IN')}.`);await load();changed&&changed()};
+  Sel([]);M('');PM(`Marked ${r.count} payee(s) paid · ₹${Number(r.total).toLocaleString('en-IN')}.`);await load();changed&&changed()};
  const [pc,PC]=useState(c.pc_name||''),[pcMsg,PM]=useState('');
  const opts=usePayOptions(c.wage_type==='FE wages'?'FE WAGES':'REGULAR WAGES');
  return <Section title="Bank payment details" sub={c.status==='Approved'?'Approved. Add or change bank details for each payee, then download the bank payment sheet.':'Bank details can be added now or after approval. They never change the wages.'}
@@ -173,8 +172,6 @@ export function PayeeBank({c,changed}:any){
    <div className="paybar-sum"><b>{paidRows.length} of {(list||[]).length} paid</b><small>₹{sumAmt(paidRows).toLocaleString('en-IN')} paid · ₹{sumAmt((list||[]).filter(p=>!p.payment)).toLocaleString('en-IN')} to pay</small></div>
    {payable.length>0&&<><L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
    <L label="Paid from"><input value={paidFrom} onChange={e=>PF(e.target.value)} placeholder="YES BANK / GPay"/></L>
-   <label className="row gap small" style={{alignSelf:'end',paddingBottom:8}}><input type="checkbox" checked={bulk} onChange={e=>BK(e.target.checked)}/>One UTR for all (bulk transfer)</label>
-   {bulk&&<L label="Bulk transfer UTR"><input value={bulkUtr} onChange={e=>BU(e.target.value.toUpperCase())} placeholder="UTR / reference"/></L>}
    <div style={{alignSelf:'end'}}><Busy label={chosen.length?`Mark ${chosen.length} paid · ₹${sumAmt(chosen).toLocaleString('en-IN')}`:'Mark paid'} run={markPaid}/></div></>}
   </div>}
   <div className="dt-wrap"><table className="dt"><thead><tr>{approved&&<th style={{width:28}}>{payable.length>0&&<input type="checkbox" aria-label="Select all unpaid" checked={payable.length>0&&chosen.length===payable.length} onChange={e=>Sel(e.target.checked?payable.map(p=>p.id):[])}/>}</th>}<th>Payee</th><th>Worker / Team</th><th className="num">Amount</th><th>Bank details</th><th></th>{approved&&<th>Payment</th>}</tr></thead><tbody>
@@ -185,11 +182,11 @@ export function PayeeBank({c,changed}:any){
     <td>{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
      <option value="">No bank details</option>{rank(p).map(b=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>}</td>
     <td>{!closed&&!p.payment&&<button className="soft small" onClick={()=>A(adding?.id===p.id?null:p)}><Plus size={13}/>New</button>}</td>
-    {approved&&<td>{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:!p.beneficiary?<span className="muted small">Add bank details first</span>:bulk&&sel.includes(p.id)?<span className="muted small">Bulk UTR</span>:<input className="utr" value={utrs[p.id]||''} onChange={e=>{U({...utrs,[p.id]:e.target.value.toUpperCase()});if(e.target.value&&!sel.includes(p.id))Sel([...sel,p.id])}} placeholder="UTR / reference" aria-label={'UTR for '+p.name}/>}</td>}</tr>
+    {approved&&<td>{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
     {adding?.id===p.id&&<tr><td colSpan={7}><BankForm initial={{employee_name:p.name,emp_code:p.book_ref||(p.qr_emp_id?String(p.qr_emp_id):''),ulb:c.ulb,source:c.wage_type==='FE wages'?'FE':'Scanify'}}
      cancel={()=>A(null)} onSaved={async(bid:number)=>{A(null);await reloadSaved();await assign(p.id,bid)}}/></td></tr>}
    </React.Fragment>)}</tbody></table></div>
-  <p className="muted small">★ marks accounts saved or used before for this employee.{approved?' After finance transfers the money, enter each UTR (ticks the row) and press Mark paid. Paid rows lock their bank details; use Cancel if a transfer is returned.':' Payments can be marked once the sheet is approved.'}</p>
+  <p className="muted small">★ marks accounts saved or used before for this employee.{approved?' After finance transfers the money, tick the paid rows and press Mark paid. Paid rows lock their bank details; use Cancel if a transfer is returned.':' Payments can be marked once the sheet is approved.'}</p>
   {msg&&<Note kind="warn">{msg}</Note>}
  </Section>
 }
@@ -229,7 +226,7 @@ function ImportPaidSheet({done}:any){
  const [doc,D]=useState<any>(null),[preview,P]=useState<any>(null),[err,E]=useState(''),[busy,B]=useState(false);
  const [paidOn,PO]=useState(today()),[paidFrom,PF]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');
  const read=async(id:number)=>{E('');P(null);try{P(await api('wage-payments/import',{document:id,paid_on:paidOn,paid_from:paidFrom}))}catch(x:any){E(x.message)}};
- return <Section title="Upload the paid bank sheet" sub="After paying, type the UTR (and payment date) into the weekly bank payment sheet downloaded from this app, then upload it here. Every row with a UTR is marked paid in one go.">
+ return <Section title="Upload the paid bank sheet" sub="After paying, enter the payment date into the weekly bank payment sheet downloaded from this app, then upload it here. Every row with a payment date is marked paid in one go.">
   <div className="fields six">
    <L label="Filled bank payment sheet (.xlsx)"><input type="file" accept=".xlsx" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;B(true);try{const fd=new FormData();fd.append('file',file);const r=await api('upload',fd);const id=r.files?.[0]?.id;if(!id)throw Error(r.files?.[0]?.error||'Upload failed.');D({id,name:file.name});await read(id)}catch(x:any){E(x.message)}finally{B(false)}}}/></L>
    <L label="Payment date (if the sheet has none)"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
@@ -239,8 +236,8 @@ function ImportPaidSheet({done}:any){
   {busy&&<p className="muted">Reading the sheet…</p>}<ErrorText e={err}/>
   {preview&&<>
    <Note kind={preview.ready.length?'info':'warn'}>{preview.file}: {preview.ready.length} worker(s) ready to mark paid, total {inr(preview.total)}.{preview.skipped.length?` ${preview.skipped.length} row(s) will be skipped (see why below).`:''}{preview.utr_shared?.length?` One UTR covers several workers (bulk transfer): ${preview.utr_shared.join(', ')}.`:''}</Note>
-   {preview.ready.length>0&&<DataTable search={false} rows={preview.ready} cols={[{key:'name',label:'Worker'},{key:'amount',label:'Amount',money:true},{key:'utr',label:'UTR'},{key:'paid_on',label:'Paid on',date:true},{key:'paid_from',label:'Paid from'}]}/>}
-   {preview.skipped.length>0&&<details><summary>Skipped rows ({preview.skipped.length})</summary><DataTable search={false} rows={preview.skipped} cols={[{key:'name',label:'Worker'},{key:'utr',label:'UTR'},{key:'reason',label:'Why skipped'}]}/></details>}
+   {preview.ready.length>0&&<DataTable search={false} rows={preview.ready} cols={[{key:'name',label:'Worker'},{key:'amount',label:'Amount',money:true},{key:'paid_on',label:'Paid on',date:true},{key:'paid_from',label:'Paid from'}]}/>}
+   {preview.skipped.length>0&&<details><summary>Skipped rows ({preview.skipped.length})</summary><DataTable search={false} rows={preview.skipped} cols={[{key:'name',label:'Worker'},{key:'reason',label:'Why skipped'}]}/></details>}
    <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>
     {preview.ready.length>0&&<Busy label={`Mark ${preview.ready.length} paid · ${inr(preview.total)}`} confirm={`Mark ${preview.ready.length} worker(s) as paid from ${preview.file}?`} run={async()=>{const r=await api('wage-payments/import',{document:doc.id,paid_on:paidOn,paid_from:paidFrom,commit:true});localStorage.setItem('fl-paid-from',paidFrom);P(null);D(null);done(`Marked ${r.count} worker(s) as paid from the uploaded sheet · ${inr(r.total)}.`)}}/>}</div>
   </>}

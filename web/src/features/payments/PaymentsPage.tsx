@@ -18,7 +18,7 @@ export default function PaymentsPage() {
   if (!finance) return <Notice>Payments are visible to Accounts and Signatory logins.</Notice>;
   return (
     <>
-      <PageHeader title="Payments" sub="Approval never pays anyone. A payment is recorded here only after the money has actually moved, with its bank reference (UTR)." />
+      <PageHeader title="Payments" sub="Approval never pays anyone. A payment is recorded here only after the money has actually moved." />
       <Tabs items={[{ key: 'topay', label: 'Still to pay' }, { key: 'ledger', label: 'Ledger: everything paid' }]} active={tab} onChange={(k) => set({ tab: k })} />
       {tab === 'ledger' ? <Ledger params={params} set={set} /> : <ToPay />}
     </>

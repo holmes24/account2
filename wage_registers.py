@@ -284,7 +284,7 @@ def backdated_xlsx(db, u, ulb="", status=""):
 
 BANK_HEAD = ["Sr. No", "PC NAME", "WORKER", "WORK DATES", "ADDED ON", "DAYS LATE", "PLATES", "RATE", "IN A/C", "ULB", "",
              "WORKER NAME", "BANK HOLDER NAME", "RELATION", "ACCOUNT NUMBER", "IFSC CODE", "BANK", "AMOUNT", "PARTICULARS", "WORK PLACE",
-             "PAID FROM (BANK/GPAY)", "REMARK", "UTR / REFERENCE", "PAID ON", "PAYMENT STATUS", "ENTRY ID", "MERGED NARRATION"]
+             "PAID FROM (BANK/GPAY)", "REMARK", "PAID ON", "PAYMENT STATUS", "ENTRY ID", "MERGED NARRATION"]
 WORK = 10
 
 
@@ -320,7 +320,7 @@ def bank_sheet(db, u, ulb="", paid_from="", remark=""):
     ws.append(["BACK-DATED PLATES - BANK PAYMENT SHEET"])
     ws["A1"].font = Font(bold=True, size=14)
     ws.append([(ulb + " - " if ulb else "") + f"{len(items)} approved entr{'y' if len(items) == 1 else 'ies'} not paid yet"])
-    ws.append(["Work details on the left, bank details on the right. After paying, fill UTR / REFERENCE and PAID ON (yellow), "
+    ws.append(["Work details on the left, bank details on the right. After paying, fill PAID ON (yellow), "
                "then upload this file in Wages > Back-dated plates to mark the rows paid. Do not change ENTRY ID."])
     ws.append([])
     ws.append(BANK_HEAD)
@@ -344,12 +344,10 @@ def bank_sheet(db, u, ulb="", paid_from="", remark=""):
         ws.append([n, safe(r["pc_name"] or ""), safe(r["worker"]), dates, _short(r["added_on"]), r["days_late"], r["plates"], _num(r["rate"]),
                    _num(r["amount"]), safe(r["ulb"]), "", safe(r["worker"]), "BANK DETAILS MISSING" if miss else safe(r["holder"]), r["relation"] or "",
                    r["account_no"] or "", r["ifsc"] or "", safe(r["bank"] or ""), _num(r["amount"]), safe(text), safe(r["ulb"]), safe(paid_from),
-                   safe(remark), "", "", "UNPAID", r["ref"], safe(merged(text, r["ulb"], r["ref"], remark))])
+                   safe(remark), "", "UNPAID", r["ref"], safe(merged(text, r["ulb"], r["ref"], remark))])
         row = ws.max_row
         ws.cell(row, 15).number_format = "@"
-        ws.cell(row, 23).number_format = "@"
-        for col in (23, 24):
-            ws.cell(row, col).fill = yellow
+        ws.cell(row, 23).fill = yellow
         for col in range(1, len(BANK_HEAD) + 1):
             if BANK_HEAD[col - 1]:
                 ws.cell(row, col).border = Border(top=thin, bottom=thin, left=thin, right=thin)
@@ -363,7 +361,7 @@ def bank_sheet(db, u, ulb="", paid_from="", remark=""):
         cell.font = Font(bold=True)
     ws.append([])
     ws.append(["", "", "Checked by: Account Dept.", "", "", "", "", "", "Approved by: " + ", ".join(sorted({r["decided_name"] for r in items if r["decided_name"]}))])
-    for i, w in enumerate([6, 16, 22, 20, 10, 8, 8, 7, 10, 18, 2, 22, 26, 10, 20, 13, 24, 10, 46, 18, 14, 18, 22, 11, 12, 10, 70], 1):
+    for i, w in enumerate([6, 16, 22, 20, 10, 8, 8, 7, 10, 18, 2, 22, 26, 10, 20, 13, 24, 10, 46, 18, 14, 18, 11, 12, 10, 70], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = ws.cell(top + 1, 4)
     out = BytesIO()
@@ -390,7 +388,7 @@ def _read_bank_sheet(raw):
         rec = dict(zip(head, cells))
         if re.fullmatch(r"BP-\d+", str(rec.get("ENTRY ID", "")).strip().upper()):
             out.append(rec)
-    require(head, "This is not a back-dated plates bank sheet. Download it from Wages > Back-dated plates, fill in the UTR column, and upload it.")
+    require(head, "This is not a back-dated plates bank sheet. Download it from Wages > Back-dated plates, fill in the PAID ON column, and upload it.")
     return out
 
 
@@ -399,7 +397,7 @@ def check_row(db, rec, default_paid_on="", default_paid_from="", id_column="ENTR
     Used by this tab's own sheet and by the weekly wage sheet (where the id sits in PAYEE ID)."""
     from wage_payments import _date_cell, _paid_on, _utr
     utr = re.sub(r"\s", "", str(rec.get("UTR / REFERENCE", "") or "")).upper()
-    if not utr:
+    if not utr and not str(rec.get("PAID ON") or "").strip():
         return None
     bid = int(str(rec[id_column]).strip().upper()[3:])
     row = dict(id=bid, ref=_ref(bid), worker=str(rec.get("WORKER NAME") or rec.get("WORKING STAFF NAME") or rec.get("WORKER") or ""), utr=utr,

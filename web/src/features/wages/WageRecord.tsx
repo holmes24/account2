@@ -51,7 +51,7 @@ export default function WageRecord() {
   const acts: Act[] = [];
   if (c.status === 'Draft' && finance) acts.push({ action: 'Submit', label: 'Send for approval', note: 'none', sub: c.pcs ? 'The project coordinator confirms the counts next, then a Signatory approves.' : 'A Signatory approves it next.' });
   if (c.status === 'Submitted' && user.role === 'PCS' && c.pcs === user.id) acts.push({ action: 'Confirm', label: 'Confirm counts', note: 'required', sub: 'Write what you checked, for example “Matches the field book”.' });
-  if (signatory && ((c.status === 'Submitted' && !c.pcs) || c.status === 'Coordinator confirmed')) acts.push({ action: 'Approve', label: 'Approve', note: 'optional', sub: 'Approval does not pay anyone. Payments are recorded separately with the bank reference.' });
+  if (signatory && ((c.status === 'Submitted' && !c.pcs) || c.status === 'Coordinator confirmed')) acts.push({ action: 'Approve', label: 'Approve', note: 'optional', sub: 'Approval does not pay anyone. Payments are recorded separately.' });
   if (finance && ['Submitted', 'Coordinator confirmed'].includes(c.status)) acts.push({ action: 'Return', label: 'Return to draft', note: 'required', sub: 'Accounts can then correct it and send it again.' });
   if (finance && ['Draft', 'Submitted', 'Coordinator confirmed'].includes(c.status)) acts.push({ action: 'Reject', label: 'Reject', tone: 'danger', note: 'required', sub: 'A rejected sheet cannot be sent again. Make a new one if needed.' });
   if (finance && c.status === 'Approved' && status !== 'Paid') acts.push({ action: 'Revise', label: 'Open a revision', note: 'required', sub: 'Creates a new draft copy. This sheet stays approved until the revision is approved.' });
