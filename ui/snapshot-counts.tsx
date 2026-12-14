@@ -1,3 +1,4 @@
+import {scanifyTeam} from './scanify-team';
 import React,{useEffect,useState} from 'react';
 import {api} from './lib';
 import {DataTable,Section,L,Note,ErrorText,Busy} from './workbench';
@@ -7,8 +8,8 @@ const norm=(s:any)=>String(s??'').trim().replace(/\s+/g,' ').toLowerCase();
 
 function approvalWorkers(staff:string, persons:any){
  const count=Number(persons);
- const names=staff.split(/\s*&\s*/).map(name=>name.trim()).filter(Boolean);
- const expected=Number.isInteger(count)&&count>=1&&count<=20?count:names.length||1;
+ const names=scanifyTeam(staff);
+ const expected=names.length>1?names.length:Number.isInteger(count)&&count>=1&&count<=20?count:names.length||1;
  return Array.from({length:expected},(_,i)=>({name:names.length===expected?names[i]:'',rate:'',person:''}));
 }
 

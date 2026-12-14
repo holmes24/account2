@@ -126,6 +126,17 @@ def _amount(low):
     words = _in_words(low)
     if words:
         return words
+    # Handwritten single-item slips often end the price with /-. OCR can turn
+    # the rupee sign into "2." and the final dash into "7-".
+    slip_prices = set()
+    for line in lines:
+        if not any(re.search(pattern, line) for _, pattern in _CATS):
+            continue
+        price = re.search(r"(?:^|[\s₹=])" + _NUM + r"\s*/\s*(?:7\s*)?[-–—]\s*$", line)
+        if price and _money(price[1]):
+            slip_prices.add(_money(price[1]))
+    if len(slip_prices) == 1:
+        return slip_prices.pop()
     for pat in (r"(?:amount|rs\.?|inr|₹)\s*[:=\-]?\s*(\d{1,6}(?:\.\d{1,2})?)", r"(\d{1,6}\.\d{2})\s*-\s*[a-z]"):
         found = [m for m in (_money(x) for x in re.findall(pat, low)) if m]
         if found:
@@ -196,6 +207,8 @@ def upload(db, u, supervisor, name, raw):
 def _row(r):
     x = dict(r)
     x["guess"] = json.loads(x.get("guess") or "{}")
+    if x["status"] == "To check" and not x["guess"].get("amount") and x.get("text"):
+        x["guess"]["amount"] = guess(x["text"], x["uploaded_at"])["amount"]
     x["readable"] = bool(x["guess"].get("amount") or x["guess"].get("date"))
     x.pop("text", None)
     return x

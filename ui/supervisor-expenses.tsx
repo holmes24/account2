@@ -3,7 +3,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
 import {Plus,Download,Pencil,UsersRound,X,History,Upload,GitCompare,Printer} from 'lucide-react';
 import {api,sum,Modal} from './lib';
-import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,stamp,ddmmyyyy,Pill} from './workbench';
+import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
 import {PayPanel,StatePill,STATE_LABEL} from './supervisor-pay';
 import {Settlement,AdvancesSection} from './supervisor-settlement';
@@ -15,7 +15,7 @@ const blankLine=(date='')=>({key:Math.random(),date,description:'',amounts:{},pa
 const DEC=/^\d+(\.\d+)?$/;
 const lineTotal=(l:any)=>sum(Object.values(l.amounts||{}).filter(v=>DEC.test(String(v))) as string[]);
 const invalidAmounts=(lines:any[])=>lines.some(l=>Object.values(l.amounts||{}).some(v=>v!==''&&!DEC.test(String(v))));
-const KM_CATS=['Petrol','Auto'],QTY_CATS=['Room accessories','Water bottle'];
+const KM_CATS=['Petrol','Auto'],QTY_CATS=['Room accessories'];
 const cutTotal=(l:any)=>sum(Object.values(l.details?.cuts||{}).filter((v:any)=>DEC.test(v)) as any[]);
 const BIG=10000;
 /** Columns every sheet shows, used or not: the same set as the Excel sheet and print. */
@@ -41,6 +41,7 @@ function LinesGrid({lines,set,categories,modes,period,suggest}:any){
    <td data-label="Date"><input aria-label={'Date, line '+(i+1)} type="date" value={l.date} min={period?.[0]} max={period?.[1]} onChange={e=>upd(i,{date:e.target.value})}/></td>
    <td data-label="Description"><input aria-label={'Description, line '+(i+1)} value={l.description} onChange={e=>upd(i,{description:e.target.value})} placeholder="What was it for"/></td>
    {order.map((c:string)=><td key={c} data-label={c}><input aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
+    {(l.amounts?.[c]||l.details?.category_qr?.[c])&&!/company/i.test(l.payment_mode||'')&&<label className="fs-sub"><span>Company QR</span><input className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={l.details?.category_qr?.[c]||''} onChange={e=>upd(i,{details:{...l.details,category_qr:{...l.details?.category_qr,[c]:e.target.value.trim()}}})}/></label>}
     {KM_CATS.includes(c)&&(l.amounts?.[c]||(c==='Auto'&&l.details?.km&&!KM_CATS.some(k=>l.amounts?.[k])))&&<label className="fs-sub"><span>Km</span><input className={'num'+(!l.details?.km?' need':'')} inputMode="decimal" placeholder="km" value={l.details?.km||''} onChange={e=>upd(i,{details:{...l.details,km:e.target.value.trim()}})}/></label>}
     {c==='Petrol'&&l.amounts?.Petrol&&<><label className="fs-sub"><span>Tracko km</span><input className="num" inputMode="decimal" placeholder="Tracko" title="Distance shown in Tracko for this trip" value={l.details?.tracko_km||''} onChange={e=>upd(i,{details:{...l.details,tracko_km:e.target.value.trim()}})}/></label>
      <label className="fs-sub"><span>Km to pay</span><input className="num" inputMode="decimal" placeholder="if told" title="Only when you were told to pay on a different distance" value={l.details?.pay_km||''} onChange={e=>upd(i,{details:{...l.details,pay_km:e.target.value.trim()}})}/></label>
@@ -425,6 +426,10 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
  }
  const [m,M]=useState<any>(null);
  const [ups,_u,loadUps]=useLoad<any>('supervisor-expenses/uploads');
+ const [showHistory,setShowHistory]=useState(false);
+ const uploads=ups?.items||[];
+ const pendingUploads=uploads.filter((row:any)=>row.status==='Open');
+ const historyCount=uploads.length-pendingUploads.length;
  const refresh=async()=>{await Promise.all([load(),loadOpts(),loadUps()])};
  const [queue,setQueue]=useState('all');
  const base=(list?.items||[]).filter((x:any)=>!st||x.state===st);
@@ -478,17 +483,18 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
    <DataTable rows={items} onRow={openReview} initialSort="period_start" cols={[
     {key:'name',label:'Supervisor',render:(r:any)=><span className="fs-who"><button className="textbtn" onClick={e=>{e.stopPropagation();openReview(r)}}>{r.name}</button><small>{r.supervisor_code}{r.phone?' · '+r.phone:''}</small></span>},{key:'ulb',label:'ULB / PC',render:(r:any)=><span className="fs-who">{r.ulb||'—'}<small>{r.pc_name?'PC '+r.pc_name:'No PC'}</small></span>},
     {key:'period_start',label:'Expense period',render:(r:any)=><span className="nowrap">{ddmmyyyy(r.period_start)}<small>to {ddmmyyyy(r.period_end)}</small></span>},
-    {key:'total',label:'Claimed',money:true},{key:'deductions',label:'Less',render:(r:any)=>{const cut=r.deductions,adv=sum([r.advance,r.company_paid]),less=sum([cut,adv]);return Number(less)>0?<span className="nowrap">− {inr(less)}<small>{[cut>0&&'cuts '+inr(r.deductions),adv>0&&'advance/QR '+inr(String(adv))].filter(Boolean).join(' · ')}</small></span>:'—'},num:true},{key:'payable',label:'Payable',money:true},
-    {key:'state',label:'Approval / payment',render:(r:any)=><><StatePill state={r.state}/>{r.state==='Part paid'&&<small>{inr(r.balance)} still to pay</small>}</>},
+    {key:'total',label:'Claimed',money:true},{key:'less',label:'Less',render:(r:any)=>{const adv=sum([r.advance,r.company_paid]),why=[Number(r.deductions)>0&&'cuts '+inr(r.deductions),Number(adv)>0&&'advance/QR '+inr(String(adv)),Number(r.held)>0&&'held '+inr(r.held),Number(r.old_balance)>0&&'old balance '+inr(r.old_balance),Number(r.released)>0&&'held amount released + '+inr(r.released)].filter(Boolean);return why.length?<span className="nowrap">{Number(r.less)<0?'+ ':'− '}{inr(String(r.less).replace('-',''))}<small>{why.join(' · ')}</small></span>:'—'},num:true},{key:'net_payable',label:'Payable',num:true,render:(r:any)=><Signed v={r.net_payable} note="supervisor owes"/>},
+    {key:'state',label:'Approval / payment',render:(r:any)=><>{r.state==='Paid'&&!Number(r.approved_amount)&&!Number(r.paid)?<span className={'pill '+(Number(r.owes)>0?'red':'good')}>Nothing to pay</span>:<StatePill state={r.state}/>}{r.state==='Part paid'&&<small>{inr(r.balance)} still to pay</small>}</>},
     {key:'flagged',label:'To check',render:(r:any)=><>{r.flagged>0?<span className="pill amber">{r.flagged} line{r.flagged===1?'':'s'}</span>:<span className="muted">No policy flags</span>}{r.bills_awaited>0&&<small className="warn">{r.bills_awaited} missing {r.bills_awaited===1?'bill':'bills'}</small>}{r.open_uploads>0&&<small className="warn">Supervisor's sheet to compare</small>}{r.overlaps>0&&<small className="warn">Dates overlap another sheet: open to merge</small>}</>}]}
     empty={queue!=='all'||st||pc?'No sheets match these filters.':canWrite?'No expense sheets yet. Press “Enter bill” to type in a supervisor’s paper form; the supervisor is added the first time.':'No expense sheets yet.'}/>
   </Section>
   <BillPhotos opts={opts} canWrite={canWrite} changed={refresh} open={(sid:number)=>M({type:'sheet',id:sid})}/>
   <AdvancesSection canWrite={canWrite} supervisors={opts.supervisors} open={(sid:number)=>M({type:'sheet',id:sid})}/>
-  {(ups?.items||[]).length>0&&<Section title="Uploaded supervisor sheets" sub="Excel sheets sent by supervisors, compared line by line with the bills entered here. Open one marked “To decide” to make the final sheet.">
-   <DataTable rows={ups.items} onRow={(r:any)=>M({type:'compare',id:r.id})} cols={[{key:'supervisor_code',label:'Supervisor ID'},{key:'supervisor_name',label:'Supervisor'},
+  {uploads.length>0&&<Section title="Uploaded supervisor sheets" actions={historyCount>0&&<button className="soft small" aria-expanded={showHistory} onClick={()=>setShowHistory(!showHistory)}>{showHistory?'Hide history':'Show history ('+historyCount+')'}</button>}>
+   {!showHistory&&!pendingUploads.length?<span className="muted small">No sheets waiting for review.</span>:
+   <DataTable key={String(showHistory)} rows={showHistory?uploads:pendingUploads} onRow={(r:any)=>M({type:'compare',id:r.id})} cols={[{key:'supervisor_code',label:'Supervisor ID'},{key:'supervisor_name',label:'Supervisor'},
     {key:'period_start',label:'Period',render:(r:any)=>`${ddmmyyyy(r.period_start)} – ${ddmmyyyy(r.period_end)}`},{key:'file_name',label:'Supervisor\'s file'},{key:'received',label:'Uploaded',render:(r:any)=>stamp(r.received)},
-    {key:'status',label:'Status',render:(r:any)=>upPill(r.status)}]}/>
+    {key:'status',label:'Status',render:(r:any)=>upPill(r.status)}]}/>}
   </Section>}
   {m?.type==='bill'&&<BillForm opts={opts} preset={m.preset} close={()=>M(null)} saved={async(r:any)=>{await refresh();M({type:'sheet',id:r.id})}}/>}
   {m?.type==='sheet'&&<SheetView key={m.id} id={m.id} initialLines={m.initialLines} opts={opts} user={user} canWrite={canWrite} close={()=>M(null)} changed={refresh} addBill={(preset:any)=>M({type:'bill',preset})} upload={(preset:any)=>M({type:'upload',preset})} compare={(cid:number)=>M({type:'compare',id:cid})} reopen={(sid:number)=>M({type:'sheet',id:sid})}/>}

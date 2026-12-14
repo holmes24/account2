@@ -388,6 +388,11 @@ def _details(d):
         if note:
             out["bill_note"] = note
     # The accountant's cut on an amount, as marked in red on the paper sheet: {"Auto": "24"}.
+    qr = d.get("category_qr") or {}
+    require(isinstance(qr, dict), "Company QR amounts are not valid.")
+    paid = {c: fmt(amount(v)) for c, v in qr.items() if v not in ("", None)}
+    if paid:
+        out["category_qr"] = paid
     cuts = d.get("cuts") or {}
     require(isinstance(cuts, dict), "Deductions are not valid.")
     kept = {}
@@ -419,6 +424,10 @@ def _line(p, period):
     require(start <= when <= end, f"The line dated {_ddmm(when)} is outside the expense period {_ddmm(start)} to {_ddmm(end)}. "
                                   "Check the date on the paper sheet (a wrong month is a common slip).")
     details = _details(p.get("details") or {})
+    for category, paid in details.get("category_qr", {}).items():
+        require(not company_paid(p.get("payment_mode")), "Choose either a whole-line QR payment or individual category QR amounts.")
+        available = Decimal(amounts.get(category, "0")) - Decimal(details.get("cuts", {}).get(category, "0"))
+        require(category in amounts and 0 <= Decimal(paid) <= available, f"Check the company QR amount under {category}: it must fit within the amount after deductions.")
     for category, cut in (details.get("cuts") or {}).items():
         label = f"{_ddmm(when)} {description or ''}".strip()
         require(category in amounts, f"{label}: there is a deduction under {category} but no {category} amount.")
@@ -686,13 +695,15 @@ def checks(db, s):
             by_line[x["id"]] = results
             continue
         for category, value in x["amounts"].items():
+            paid = Decimal(d.get("category_qr", {}).get(category, "0"))
+            company += paid
             code = ep.rule_for(category)
             claimed = Decimal(value)
             if claimed > LARGE_AMOUNT:
                 results.append(dict(category=category, rule="Large amount", claimed=value, eligible=None, over="0", explanation=[],
                                     issues=[f"₹{_inr(claimed)} under {category} is a large amount for one line. Check it against the bill; it may be a typing slip."]))
             if not code:
-                eligible += claimed
+                eligible += claimed - paid
                 continue
             mode = (x["payment_mode"] or "").casefold()
             days = Decimal(d.get("qty") or 1) or Decimal(1)
@@ -725,7 +736,7 @@ def checks(db, s):
                     u_[0] += Decimal(d.get("qty") or 1); u_[1] = item["max_units"]; u_[2].append(x["id"])
             ok = r["eligible"] if r["eligible"] is not None else value
             diff = claimed - Decimal(ok)
-            eligible += Decimal(ok)
+            eligible += max(Decimal(0), Decimal(ok) - paid)
             over += max(diff, Decimal(0))
             results.append(dict(category=category, rule=r["rule_label"], claimed=value, eligible=r["eligible"], over=fmt(diff) if diff > 0 else "0",
                                 explanation=r["explanation"], issues=issues))
@@ -750,6 +761,13 @@ def checks(db, s):
             flagged += 1
     return dict(lines=by_line, eligible_total=fmt(eligible), over_limit=fmt(over), flagged=flagged, provisional=provisional,
                 company_paid=fmt(company), payable_total=fmt(eligible), shared_trips=shared)
+
+
+def signed(f):
+    """Figures for the lists, so that claimed less "less" is always the net shown: a minus sheet stays minus."""
+    owes = Decimal(f["excess"] or "0")
+    return dict(less=fmt(Decimal(f["claimed"]) - Decimal(f["net"])), held=fmt(Decimal(f["hold"]) + Decimal(f["faulty_hold"])),
+                released=f["release"], old_balance=f["old_balance"], net_payable=fmt(-owes) if owes > 0 else f["payable"])
 
 
 def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
@@ -784,7 +802,7 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
         import supervisor_settlement
         f = supervisor_settlement.figures(db, dict(x, lines=lines), c, light=True)
         x.update(company_paid=f["company_qr"], payable=f["payable"], deductions=f["deductions"], advance=f["advance"], owes=f["excess"],
-                 over_limit=c["over_limit"], flagged=c["flagged"])
+                 over_limit=c["over_limit"], flagged=c["flagged"], **signed(f))
         x["open_uploads"] = db.execute("SELECT count(*) FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status='Open'",
                                        (x["supervisor"], x["period_start"], x["period_end"])).fetchone()[0]
     import supervisor_payments
@@ -939,6 +957,24 @@ def _received(s):
         return raw
 
 
+def bank_block(u, s):
+    """The account the supervisor is paid to, as label/value rows for the Excel download and the printed sheet.
+    Once money has gone by bank transfer, the account it actually went to is shown. Auditors see the last four digits only."""
+    from accounts import FINANCE
+    pay = s["pay"]
+    sent = [p for p in pay["payments"] if not p["reversed"] and p["account_no"]]
+    if sent:
+        holder, number, ifsc, bank = (sent[-1][k] for k in ("holder", "account_no", "ifsc", "bank"))
+    elif pay["bank"]:
+        holder, number, ifsc, bank = (pay["bank"][k] for k in ("name", "account_no", "ifsc", "bank"))
+    else:
+        return [("Account holder", "Bank account not chosen yet")]
+    number = str(number or "")
+    if u["role"] not in FINANCE and number:
+        number = "····" + number[-4:]
+    return [("Account holder", holder or ""), ("Bank name", bank or "Not recorded"), ("Account number", number), ("IFSC", ifsc or "")]
+
+
 def xlsx(db, u, sheet_id):
     """The sheet laid out like the paper form, with the accountant's deductions and the settlement at the foot."""
     from io import BytesIO
@@ -989,6 +1025,12 @@ def xlsx(db, u, sheet_id):
         if label in ("Passed amount", "PAYABLE", "Net payable"):
             for c in ws[ws.max_row]:
                 c.font = Font(bold=True)
+    ws.append([])
+    ws.append(["", "BANK DETAILS (PAY TO)"])
+    ws.cell(ws.max_row, 2).font = Font(bold=True)
+    for label, value in bank_block(u, s):
+        ws.append(["", label, value])  # the account number stays text, so Excel keeps every digit
+        ws.cell(ws.max_row, 3).number_format = "@"
     if s.get("final_remark"):
         ws.append([])
         ws.append(["Narration / remark", s["final_remark"]])
@@ -1472,6 +1514,7 @@ def print_html(db, u, sheet_id):
         settle += f"<tr class=pay><td>SUPERVISOR OWES (MINUS, STAYS ON ADVANCES)</td><td class=n>− {rs(st['excess'])}</td></tr>"
     else:
         settle += f"<tr class=pay><td>PAYABLE TO SUPERVISOR</td><td class=n>{rs(st['payable'])}</td></tr>"
+    bank = "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in bank_block(u, s))
     status = (s.get("pay") or {}).get("status") or "Draft"
     import review_flow as rf
     done = {x["stage"]: x for x in rf.steps(db, rf.EXPENSE, sheet_id)}
@@ -1491,6 +1534,7 @@ table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #888;paddin
 .lines th{{background:#f1f1f1;font-size:11px}} .n{{text-align:right;white-space:nowrap}} .cut{{color:#b42318;font-size:11px}}
 .lines tfoot td{{font-weight:700;background:#f7f7f7}}
 .foot{{display:flex;gap:24px;margin-top:14px;align-items:flex-start}} .settle{{width:380px}} .settle .pay td{{font-weight:700;background:#eef5ea}}
+.bank{{margin-top:10px}} .bank th{{background:#f1f1f1;width:130px}}
 .remark{{margin-top:12px;border:1px solid #888;padding:6px 8px}} .sign{{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;flex:1}} .sign div{{border-top:1px solid #333;padding-top:4px;margin-top:60px;text-align:center}}
 .bar{{margin-bottom:14px}} .bar button{{padding:8px 14px;font:inherit;cursor:pointer}}
 @media print{{.bar{{display:none}} body{{margin:8mm}} @page{{size:A4 landscape}}}}
@@ -1501,6 +1545,7 @@ table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #888;paddin
 <table class=lines><thead><tr><th>Date</th><th>Description</th>{''.join(f'<th class=n>{e(c)}</th>' for c in cats)}<th class=n>Total</th><th>Paid by / notes</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan=99>No lines.</td></tr>'}</tbody>
 <tfoot><tr><td></td><td>TOTAL</td>{tot}<td class=n>{rs(s['total'])}</td><td></td></tr></tfoot></table>
-<div class=foot><table class=settle>{settle}</table>
+<div class=foot><div class=settle><table>{settle}</table>
+<table class=bank><tr><th colspan=2>BANK DETAILS (PAY TO)</th></tr>{bank}</table></div>
 <div class=sign>{signs}</div></div>{remark}
 </body></html>"""

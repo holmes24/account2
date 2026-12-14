@@ -2,7 +2,7 @@ import React,{useState} from 'react';
 import {Modal} from './lib';
 import {PayPanel} from './supervisor-pay';
 import {ChevronRight} from 'lucide-react';
-import {DataTable,useLoad,Section,Note,inr,ddmmyyyy} from './workbench';
+import {DataTable,useLoad,Section,Note,inr,Signed,ddmmyyyy} from './workbench';
 import {AdvancesSection} from './supervisor-settlement';
 
 // Wage sheets and field supervisor expense sheets are approved and paid on their own pages.
@@ -28,11 +28,11 @@ export function ApprovalHub({openWage,openExpense}:any){
  if(!ready)return null;
  const rows=[
   ...wc.filter(c=>WAITING[c.status]).map(c=>({id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type+' sheet',who:c.ulb,period:period(c.period_from,c.period_to),amount:c.total,state:WAITING[c.status],sort:c.period_from})),
-  ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>({id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.payable,state:'Sent, waiting for approval',sort:x.period_start})),
+  ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>({id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable,state:'Sent, waiting for approval',sort:x.period_start})),
  ];
  const drafts=wc.filter(c=>c.status==='Draft').length+fs.filter((x:any)=>x.state==='Draft').length;
  return <Section title="Wage sheets and supervisor expenses waiting for approval" sub="Select a sheet to open its details and review the approval actions.">
-  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',money:true},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
+  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
    empty="Nothing is waiting for approval right now."/>
   {drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not yet sent for approval. Drafts are finished on the Wages and Expenses pages.</Note>}
  </Section>;

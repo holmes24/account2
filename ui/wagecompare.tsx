@@ -1,3 +1,4 @@
+import {scanifyTeam} from './scanify-team';
 import {ReviewPanel,useStage} from './review-flow';
 import React,{useEffect,useRef,useState} from 'react';
 import {plainDetail} from './plain';
@@ -8,6 +9,8 @@ import {PayeeBank} from './bank';
 import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,stamp} from './workbench';
 
 const CATS=['h','s','l','d','m'];
+const manualRoles=['Photographer','Local supervisor'];
+const manualStaff=l=>manualRoles.includes(l.role)&&!l.qr_emp_id&&l.basis!=='Per plate';
 const blankLine=()=>({label:'',role:'Worker',basis:'Per plate',qr_emp_id:'',actual_staff:'',field:{h:'',s:'',l:'',d:'',m:''},accounts:{h:'',s:'',l:'',d:'',m:''},days:'',rate_source:'',field_rate:'',field_amount:'',remarks:'',payees:[{name:'',rate:'',person:''}]});
 
 export function WageComparisons({s,user,seed,clearSeed,openId,clearOpenId}:any){
@@ -65,6 +68,14 @@ function Editor({kind,s,seed,existing,done}:any){
  const scope=[f.snapshot,f.field_doc,f.ulb,f.period_from,f.period_to].join('|');
  const isFE=f.wage_type==='FE wages';
  const countsFirst=usingSnap&&!existing&&reviewed!==scope;
+ function addStaff(role:string){
+  const row={...blankLine(),role,basis:'Per day'};
+  F({...f,lines:countsFirst?[row]:[...f.lines,row]});
+  R(scope);
+  P(null);
+ }
+ const staffButtons=f.wage_type==='Regular wages'&&manualRoles.map(role=>
+  <button key={role} className="soft" onClick={()=>addStaff(role)}><Plus size={14}/>Add {role.toLowerCase()}</button>);
 
  return <div className="wb-grid"><Section title={existing?`Edit draft WC-${String(existing.id).padStart(5,'0')}`:isFE?'New FE wage sheet':'New regular wage sheet'} sub={isFE?'Choose Property counts and enter rates for FE workers.':'Download the Scanify sheet first. Attach the supervisor sheet, compare counts, then enter rates.'}
   actions={<button className="soft" onClick={()=>done(existing?.id)}><ArrowLeft size={15}/>Back</button>}>
@@ -82,27 +93,32 @@ function Editor({kind,s,seed,existing,done}:any){
   </div>
   {usingSnap&&!isFE&&snap&&<Note>Snapshot #{snap.id}: {snap.records?.length} employees · Master plates are included in house, street and liquid totals.</Note>}
  </Section>
- {isFE?<FeRateSheet key={String(f.snapshot)} snap={String(snap?.id)===String(f.snapshot)?snap:null} existing={existing} done={done} header={body()}/>:!existing&&!usingSnap?<Note>Select a Scanify snapshot to continue.</Note>:countsFirst?(String(snap?.id)===String(f.snapshot)?<SnapshotCounts key={scope} snap={snap} doc={f.field_doc} ulb={f.ulb} overrides={staffOverrides[f.snapshot]||{}} updateStaff={(id,name)=>setStaffOverrides(prev=>({...prev,[f.snapshot]:{...prev[f.snapshot],[id]:name}}))} ready={rows=>{F({...f,lines:rows.length?rows.map(row=>({...blankLine(),...row})):[blankLine()]});P(null);R(scope)}}/>:<p>Loading Scanify sheet…</p>):<Section title="Workers and wage rates" sub="Confirm the names on the approval sheet and enter the accountant’s rate for each worker. For plate work, wages use the accepted plate count and round to the nearest rupee per worker." actions={<button className="soft" onClick={()=>F({...f,lines:[...f.lines,blankLine()]})}><Plus size={14}/>Add row</button>}>
+ {countsFirst&&!isFE&&<div className="row gap">{staffButtons}</div>}
+ {isFE?<FeRateSheet key={String(f.snapshot)} snap={String(snap?.id)===String(f.snapshot)?snap:null} existing={existing} done={done} header={body()}/>:!existing&&!usingSnap?<Note>Select a Scanify snapshot to continue.</Note>:countsFirst?(String(snap?.id)===String(f.snapshot)?<SnapshotCounts key={scope} snap={snap} doc={f.field_doc} ulb={f.ulb} overrides={staffOverrides[f.snapshot]||{}} updateStaff={(id,name)=>setStaffOverrides(prev=>({...prev,[f.snapshot]:{...prev[f.snapshot],[id]:name}}))} ready={rows=>{F({...f,lines:rows.length?rows.map(row=>({...blankLine(),...row})):[blankLine()]});P(null);R(scope)}}/>:<p>Loading Scanify sheet…</p>):<Section title="Workers and wage rates" sub="Confirm the names on the approval sheet and enter the accountant’s rate for each worker. For plate work, wages use the accepted plate count and round to the nearest rupee per worker." actions={<>{staffButtons}<button className="soft" onClick={()=>F({...f,lines:[...f.lines,blankLine()]})}><Plus size={14}/>Add row</button></>}>
   {f.lines.map((l,i)=><div className="wcline" key={i}>
    <div className="fields six">
-    <L label="Worker / team (as on field sheet)"><input value={l.label} onChange={e=>set(i,{label:e.target.value})}/></L>
+    <L label={manualStaff(l)?l.role+' name':'Worker / team (as on field sheet)'}><input value={l.label} onChange={e=>set(i,manualStaff(l)?{label:e.target.value,payees:[{...l.payees[0],name:e.target.value},...l.payees.slice(1)]}:{label:e.target.value})}/></L>
     <L label="Type"><select disabled={usingSnap} value={l.role} onChange={e=>set(i,{role:e.target.value})}>{['Worker','Team','Contractor','Other than contractor','Photographer','Local supervisor','FE','Scanning','Other'].map(x=><option key={x}>{x}</option>)}</select></L>
-    <L label="Pay basis"><select value={l.basis} onChange={e=>set(i,{basis:e.target.value})}>{['Per plate','Per day','Fixed amount'].map(x=><option key={x}>{x}</option>)}</select></L>
-    <L label="Scanify ID">{usingSnap&&snap?<select value={l.qr_emp_id} onChange={e=>{const r=snap.records.find(x=>String(x.qr_emp_id)===e.target.value);set(i,{qr_emp_id:e.target.value,label:l.label||r?.emp_name||'',actual_staff:r?.emp_name||'',role:r?.engagement||'Contractor'})}}><option value="">Select…</option>{snap.records.filter(r=>r.worker_type==='Regular').map(r=><option key={r.id} value={r.qr_emp_id}>{r.emp_name} · {r.qr_emp_id}</option>)}</select>:<input value={l.qr_emp_id} onChange={e=>set(i,{qr_emp_id:e.target.value.replace(/\D/g,'')})}/>}</L>
-    <L label="Actual working staff"><input value={l.actual_staff} onChange={e=>set(i,{actual_staff:e.target.value})} placeholder="If different from Scanify name"/></L>
+    <L label="Pay basis"><select value={l.basis} onChange={e=>set(i,{basis:e.target.value})}>{(manualStaff(l)?['Per day','Fixed amount']:['Per plate','Per day','Fixed amount']).map(x=><option key={x}>{x}</option>)}</select></L>
+    {!manualStaff(l)&&<><L label="Scanify ID">{usingSnap&&snap?<select value={l.qr_emp_id} onChange={e=>{const r=snap.records.find(x=>String(x.qr_emp_id)===e.target.value);const defaults=l.payees.length===1&&!l.payees[0].name&&!l.payees[0].rate&&!l.payees[0].person&&!l.payees[0].beneficiary;
+    const previous=scanifyTeam(l.actual_staff||'');
+    const untouched=previous.length===l.payees.length&&l.payees.every((p,j)=>p.name===previous[j]&&!p.rate&&!p.person&&!p.beneficiary);
+    const payees=defaults||untouched?scanifyTeam(r?.emp_name||'').map(name=>({name,rate:'',person:''})):l.payees;
+    set(i,{payees,qr_emp_id:e.target.value,label:l.label||r?.emp_name||'',actual_staff:r?.emp_name||'',role:r?.engagement||'Contractor'})}}><option value="">Select…</option>{snap.records.filter(r=>r.worker_type==='Regular').map(r=><option key={r.id} value={r.qr_emp_id}>{r.emp_name} · {r.qr_emp_id}</option>)}</select>:<input value={l.qr_emp_id} onChange={e=>set(i,{qr_emp_id:e.target.value.replace(/\D/g,'')})}/>}</L>
+    <L label="Actual working staff"><input value={l.actual_staff} onChange={e=>set(i,{actual_staff:e.target.value})} placeholder="If different from Scanify name"/></L></>}
     {l.basis==='Per day'&&<L label="Approved days"><input value={l.days} onChange={e=>set(i,{days:e.target.value})} inputMode="decimal"/></L>}
    </div>
-   <table className="dt counts"><thead><tr><th></th>{CATS.map(c=><th key={c}>{c.toUpperCase()}</th>)}</tr></thead><tbody>
+   {!manualStaff(l)&&<table className="dt counts"><thead><tr><th></th>{CATS.map(c=><th key={c}>{c.toUpperCase()}</th>)}</tr></thead><tbody>
     <tr><th>Field sheet</th>{CATS.map(c=><td key={c}><input inputMode="numeric" value={l.field[c]} onChange={e=>set(i,{field:{...l.field,[c]:e.target.value.replace(/\D/g,'')}})} aria-label={'Field '+c}/></td>)}</tr>
     {!usingSnap&&<tr><th>Accounts workbook</th>{CATS.map(c=><td key={c}><input inputMode="numeric" value={l.accounts[c]} onChange={e=>set(i,{accounts:{...l.accounts,[c]:e.target.value.replace(/\D/g,'')}})} aria-label={'Accounts '+c}/></td>)}</tr>}
-   </tbody></table>
+   </tbody></table>}
    <div className="fields six"><L label="Remarks"><input value={l.remarks} onChange={e=>set(i,{remarks:e.target.value})}/></L></div>
    <div className="payees">{l.payees.map((p,k)=><div className="row gap" key={k}><L label="Worker on approval sheet"><input placeholder="Worker name" value={p.name} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,name:e.target.value}:x)})} aria-label="Worker on approval sheet"/></L>
     <L label={l.basis==='Per plate'?'Average per plate (₹)':l.basis==='Per day'?'Rate per day (₹)':'Fixed amount (₹)'}><input placeholder="Enter amount" inputMode="decimal" value={p.rate} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,rate:e.target.value}:x)})} /></L>
     <details><summary>Optional wage claim setup</summary><select value={p.person} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,person:e.target.value,name:x.name||people.find(q=>String(q.id)===e.target.value)?.name||''}:x)})} aria-label="Team member"><option value="">Not linked to a team member</option>{people.map(q=><option key={q.id} value={q.id}>{q.name}</option>)}</select>
     <select value={p.beneficiary||''} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,beneficiary:e.target.value}:x)})} aria-label="Beneficiary"><option value="">Beneficiary later</option>{(s.beneficiaries||[]).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></details>
     {l.payees.length>1&&<button className="iconbtn" aria-label="Remove worker" onClick={()=>set(i,{payees:l.payees.filter((_,j)=>j!==k)})}><Trash2 size={14}/></button>}</div>)}
-    <button className="textbtn" onClick={()=>set(i,{payees:[...l.payees,{name:'',rate:l.payees[0]?.rate||'',person:''}],role:'Team'})}><Plus size={13}/>Add worker (shared team)</button>
+    {!manualStaff(l)&&<button className="textbtn" onClick={()=>set(i,{payees:[...l.payees,{name:'',rate:l.payees[0]?.rate||'',person:''}],role:'Team'})}><Plus size={13}/>Add worker (shared team)</button>}
     {f.lines.length>1&&<button className="textbtn danger" onClick={()=>F({...f,lines:f.lines.filter((_,j)=>j!==i)})}><Trash2 size={13}/>Remove row</button>}</div>
   </div>)}
   <div className="row gap"><button className="soft" onClick={runPreview}>Calculate wages</button>
@@ -149,8 +165,8 @@ function PropertyFeSheet({snap,existing,done,header}:any){
    const equal=divideTeamWage(Number(saved.proposed),members);
    return {rate:saved.team_rate??saved.payees[0].rate,members:members.map((p,i)=>({...p,share:Number(equal[i])===Number(saved.payees[i].amount)?undefined:saved.payees[i].amount}))};
   }
-  const names=row.emp_name.replace(/\bfe\s*\)?\s*$/i,'').split(/\s*&\s*|\s+[x×]\s+/i).map(n=>n.trim()).filter(Boolean);
-  return {rate:'',members:(names.length>1?names:[row.emp_name]).map(name=>({name}))};
+  const names=scanifyTeam(row.emp_name);
+  return {rate:'',members:names.map(name=>({name}))};
  }
  const update=(r,next:FeTeam)=>setEdits(prev=>({...prev,[r.qr_emp_id]:next}));
  const total=(r,t:FeTeam)=>teamWage(CATS.reduce((n,c)=>n+Number(r.categories[c.toUpperCase()]?.value??0),0),t.rate);

@@ -395,6 +395,7 @@ def figures(db, s, checks, light=False):
         if not d.get("bill_faulty") or se.company_paid(x["payment_mode"]):
             continue
         left = _d(x["total"]) - sum((_d(v) for v in (d.get("cuts") or {}).values()), Decimal(0))
+        left -= sum((_d(v) for v in d.get("category_qr", {}).values()), Decimal(0))
         if left > 0:
             faulty_lines.append(dict(line=x["id"], date=x["date"], description=x["description"], held=fmt(left), reason=d["bill_faulty"].get("reason", "")))
     faulty_hold = sum((_d(f["held"]) for f in faulty_lines), Decimal(0))

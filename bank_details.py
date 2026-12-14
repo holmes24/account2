@@ -272,6 +272,8 @@ def _sheet_rows(db, u, cid, remark=""):
                 relation=b["relation"] or "", missing=not b["beneficiary"],
                 particulars=f"{label} FROM {period} ({qty}@{_num(y['rate'])}){for_whom}",
                 plates=(line["accepted_total"] or 0) if (i == 0 and plate_line) else 0,
+                team_rate=line.get("team_rate"), line_id=line["id"], role=line["role"], basis=line["basis"], remarks=line.get("remarks"),
+                counts=[line.get("accepted_" + k) for k in ("h", "s", "l", "d", "m")],
                 team_size=len(line["payees"])))
     return c, out
 
@@ -287,7 +289,234 @@ def merged(*parts):
     return " - ".join(" ".join(str(p).split()) for p in parts if p and str(p).strip()).upper()
 
 
-def _write(title, subtitle, groups, paid_from, remark):
+def _fe_weekly(book, items, period, paid_from, remark):
+    from decimal import Decimal
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    ws = book.create_sheet("FE weekly wages")
+    ws.freeze_panes = "E4"
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_title_rows = "1:3"
+    widths = [20, 24, 32, 26, 10, 10, 10, 10, 15, 24, 3, 30, 30, 23, 15, 26, 15, 55, 22, 20, 20, 20]
+    for i, width in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+    for row, title in enumerate(["FE-WEEKLY WAGES", period], 1):
+        ws.merge_cells(start_row=row, end_row=row, start_column=1, end_column=10)
+        cell = ws.cell(row, 1, title)
+        cell.font = Font(bold=True, size=14)
+        cell.alignment = Alignment(horizontal="center")
+        ws.row_dimensions[row].height = 24
+    ws.append(["PC NAME", "REMARK", "WORKING STAFF", "ULB", "H&M", "RATE", "S&L", "RATE", "IN A/C.",
+               "PERIOD", "", "WORKING STAFF NAME", "BANK HOLDER ACCOUNT", "ACCOUNT NUMBER", "IFSC CODE",
+               "BANK", "Amount", "Particulars", "Work Place", "Bank/Gpay", "Remark1", "Remark2"])
+    edge = Side(style="thin", color="596C70")
+    total = Decimal(0)
+    seen = set()
+    for r in sorted(items, key=lambda x: (x["pc"], x["ulb"], x["ref"])):
+        key = (r["ref"], r["line_id"])
+        first = key not in seen
+        seen.add(key)
+        h, street, liquid, dump, master = r["counts"]
+        plate = r["basis"] == "Per plate"
+        rate = r["rate"]
+        note = r["remarks"] or ""
+        particulars = r["particulars"]
+        if r["team_rate"]:
+            rate = _num(r["team_rate"]) / r["team_size"]
+            if abs(rate * r["units"] - r["amount"]) > 0.51:
+                rate = r["amount"] / r["units"] if r["units"] else 0
+            note = f"Team rate {r['team_rate']} · {r['team_size']} workers  {note}"
+            particulars = merged("FE wages", r["period"], r["staff"], note, r["ref"])
+        if dump:
+            note = f"Dump: {dump}  {note}"
+        if not plate:
+            note = f"{r['basis']} · {r['units']} units  {note}"
+        total += Decimal(str(r["amount"]))
+        ws.append([r["pc"], note, r["staff"], r["ulb"], (h or 0)+(master or 0) if first and plate else None,
+                   rate, (street or 0)+(liquid or 0) if first and plate else None, rate if plate else None,
+                   r["amount"], r["period"], None, r["staff"], r["holder"] or "BANK DETAILS MISSING", r["account"],
+                   r["ifsc"], r["bank"], r["amount"], particulars, r["ulb"], r["paid_from_actual"] or paid_from,
+                   remark if remark != "WAGES" else "FE WAGES", r["ref"]])
+        ws.cell(ws.max_row, 14).number_format = "@"
+        if r["missing"]:
+            ws.cell(ws.max_row, 13).fill = PatternFill("solid", fgColor="F8CBAD")
+    ws.append(["Total"] + [None]*7 + [total] + [None]*7 + [total])
+    for row in ws.iter_rows(min_row=3):
+        ws.row_dimensions[row[0].row].height = 44
+        for cell in row:
+            if cell.column == 11:
+                continue
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+            cell.border = Border(left=edge, right=edge, top=edge, bottom=edge)
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            if cell.row in (3, ws.max_row):
+                cell.font = Font(bold=True)
+                cell.fill = PatternFill("solid", fgColor="DCEEE7")
+            if cell.column in (6, 8, 9, 17):
+                cell.number_format = "#,##0.00"
+    ws.print_area = f"A1:J{ws.max_row}"
+
+
+def _final_wages(book, groups, period, paid_from, remark):
+    """Accounts' combined wage, bank and voucher layout. Use approved amounts verbatim."""
+    from decimal import Decimal
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    ws = book.create_sheet("Final wages")
+    ws.freeze_panes = "E6"
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A3
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    widths = [7, 25, 22, 20, 12, 10, 11, 11, 11, 10, 10, 10, 11, 12, 14, 12, 13, 14, 14, 15, 32, 23,
+              3, 14, 27, 23, 16, 26, 15, 55, 22, 18, 3, 3, 65]
+    for i, width in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+
+    def band(row, start, end, text):
+        ws.merge_cells(start_row=row, end_row=row, start_column=start, end_column=end)
+        cell = ws.cell(row, start, text)
+        cell.font = Font(bold=True, color="FFFFFF", size=12)
+        cell.fill = PatternFill("solid", fgColor="185448")
+        cell.alignment = Alignment(horizontal="center")
+        ws.row_dimensions[row].height = 22
+
+    band(1, 1, 22, "REGULAR WAGES")
+    band(2, 1, 22, "For the period " + period)
+    headings = ["Sr. No.", "Name", "ULB", "Staff / Contractor / Photographer / Supervisor", "No. of Persons",
+                "Scanning (S)", "House Count (H/M)", "Street Count (ST)", "Liquid Count (L)", "Dump Count (D)",
+                "Slum Count plates (P)", "CT/PT/U Count", "Total Plates (P)", "Average per plate (Incl. PG.)",
+                "Plates Amount", "Average per Scanning", "Scanning amount", "Photographer", "Local Supervisor Wages",
+                "Net Amount", "Remark / Rate Per day", "Submission Period", "", "DATE", "Payment Dep. on A/c.",
+                "ACCOUNT NUMBER", "IFSC CODE", "BANK", "Amount", "Narration", "Work Place", "BANK", "", "",
+                "For Vouchers Narration"]
+    sections = {"LIST-2 OF PLATE WORK (OTHER THAN CONTRACTORS)": [],
+                "LIST-1 OF PLATE WORK BY CONTRACTORS": [], "FE WAGES": [], "BACK-DATED PLATES": []}
+    other, contractor, fe, late = sections
+    for comparison, items in groups:
+        for item in items:
+            section = other
+            if "line_id" not in item:
+                section = late
+            elif comparison.get("wage_type") == "FE wages":
+                section = fe
+            elif item["role"] == "Contractor":
+                section = contractor
+            sections[section].append(item)
+
+    net = Decimal(0)
+    plates = 0
+    edge = Side(style="thin", color="637577")
+    grid = Border(left=edge, right=edge, top=edge, bottom=edge)
+    if sections[fe]:
+        _fe_weekly(book, sections[fe], period, paid_from, remark)
+    if not any(sections[key] for key in (other, contractor, late)):
+        book.remove(ws)
+        return
+    for title, items in sections.items():
+        if title == fe:
+            continue
+        if not items:
+            if title != late:
+                band(ws.max_row + 1, 1, 22, title + "   |   No matching rows")
+            continue
+        top = ws.max_row + 1
+        band(top, 1, 22, title)
+        band(top + 1, 7, 14, "Plates")
+        band(top + 1, 24, 32, "For Bank Payment Purpose")
+        ws.cell(top + 1, 35, "For Voucher Purpose").font = Font(bold=True)
+        ws.append(headings)
+        ws.row_dimensions[ws.max_row].height = 65
+        for cell in ws[ws.max_row]:
+            if cell.value:
+                cell.border = grid
+                cell.font = Font(bold=True)
+                cell.fill = PatternFill("solid", fgColor="DCEEE7" if cell.column < 23 else "DDEBF7")
+                cell.alignment = Alignment(wrap_text=True, vertical="center", horizontal="center")
+        seen = set()
+        subtotal = Decimal(0)
+        count = 0
+        for number, r in enumerate(sorted(items, key=lambda x: (x["ulb"].casefold(), x["ref"])), 1):
+            key = (r["ref"], r.get("line_id"))
+            first = key not in seen
+            seen.add(key)
+            role = r.get("role", "Back-dated")
+            basis = r.get("basis", "Per plate")
+            scanning = role == "Scanning" or basis == "Per FE unit"
+            plate = basis == "Per plate" and not scanning
+            units = r["units"] if first else None
+            house = street = liquid = dump = None
+            if first and plate and r.get("counts"):
+                h, street, liquid, dump, master = r["counts"]
+                house = (h or 0) + (master or 0)
+            if first and plate:
+                count += int(units or 0)
+            amount = r["amount"]
+            subtotal += Decimal(str(amount))
+            note = r.get("remarks") or remark or ""
+            if basis == "Per day":
+                note = f"{r['units']} days @ {r['rate']} " + note
+            if title == late:
+                note = r["team"]
+            narration = merged(r["particulars"], r["ulb"], r["ref"], remark)
+            voucher = merged("Being wages worked by", r["staff"], f"Rs. {amount}", r["ulb"], r["period"], note)
+            ws.append([number, r["staff"], r["ulb"], role, r["team_size"] if first else None,
+                       units if scanning else None, house, street, liquid, dump, None, None,
+                       units if plate else None, amount / r["units"] if plate and r["units"] else None,
+                       amount if plate else None, r["rate"] if scanning else None, amount if scanning else None,
+                       amount if role == "Photographer" and not plate else None,
+                       amount if role == "Local supervisor" and not plate else None, amount, note, r["period"], None,
+                       _short(r["paid_on"]) if r["paid_on"] else None, r["holder"] or "BANK DETAILS MISSING",
+                       r["account"], r["ifsc"], r["bank"], amount, narration, r["ulb"], r["paid_from_actual"] or paid_from,
+                       None, None, voucher])
+            row = ws.max_row
+            ws.row_dimensions[row].height = 58
+            for cell in ws[row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+                cell.alignment = Alignment(wrap_text=True, vertical="center")
+                if cell.column <= 22 or 24 <= cell.column <= 32 or cell.column == 35:
+                    cell.border = grid
+                if cell.column in (14, 15, 16, 17, 18, 19, 20, 29):
+                    cell.number_format = "#,##0.00"
+            if first:
+                team_start = row
+            else:
+                for col in [4, 5, 7, 8, 9, 10, 11, 12, 13]:
+                    ws.merge_cells(start_row=team_start, end_row=row, start_column=col, end_column=col)
+                    ws.cell(team_start, col).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            ws.cell(row, 26).number_format = "@"
+            if r["missing"]:
+                ws.cell(row, 25).fill = PatternFill("solid", fgColor="F8CBAD")
+        net += subtotal
+        plates += count
+        row = ws.max_row + 1
+        summary = [(13, count), (19, "Total"), (20, subtotal)]
+        for column, value in summary + [(29, subtotal)]:
+            ws.cell(row, column, value).font = Font(bold=True)
+        ws.append([])
+    for label, value in [("NET AMOUNT", net), ("NET PLATES", plates), ("AVERAGE", round(net / plates, 2) if plates else None)]:
+        row = ws.max_row + 1
+        ws.cell(row, 18, label).font = Font(bold=True)
+        ws.cell(row, 20, value).font = Font(bold=True)
+    row = ws.max_row + 2
+    for column in (2, 5, 8, 12):
+        ws.cell(row, column, "Approved by" if column == 12 else "Checked by").font = Font(bold=True)
+        if column != 12:
+            ws.cell(row + 1, column, "Account Dept.")
+    ws.print_area = f"A1:V{ws.max_row}"
+
+
+def _write(title, subtitle, groups, paid_from, remark, period):
     """groups: list of (comparison, rows). Work details sit left, bank details right, one row per payee."""
     from decimal import Decimal
     from io import BytesIO
@@ -357,6 +586,7 @@ def _write(title, subtitle, groups, paid_from, remark):
     for i, w in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(i)].width = w
     sheet.freeze_panes = sheet.cell(top + 1, 4)
+    _final_wages(book, groups, period, paid_from, remark)
     out = BytesIO()
     book.save(out)
     return out.getvalue(), total, n
@@ -372,7 +602,7 @@ def bank_sheet(db, u, cid, paid_from="", remark=""):
     require(not missing, "Add bank details for: " + ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else ""))
     raw, total, n = _write(f"{c['wage_type'].upper()} - BANK PAYMENT SHEET",
                            f"{c['ulb']} - {items[0]['period'] if items else ''} - WC-{cid:05d}",
-                           [(c, items)], clean(paid_from, 60), clean(remark, 60) or c["wage_type"].upper())
+                           [(c, items)], clean(paid_from, 60), clean(remark, 60) or c["wage_type"].upper(), items[0]["period"] if items else "")
     audit(db, u["id"], "Downloaded bank payment sheet", "wage_comparison", cid, f"{n} payees - Rs.{total}")
     return raw
 
@@ -403,7 +633,7 @@ def period_sheet(db, u, start, end, wage_type="", paid_from="", remark="", unpai
         groups.append(extra)
     raw, total, n = _write(f"{(wage_type or 'Wages').upper()} - BANK PAYMENT SHEET",
                            f"{_short(start)} to {_short(end)} - {len(ids)} approved wage sheet(s)" + (f" + {len(extra[1])} back-dated plates entr{'y' if len(extra[1]) == 1 else 'ies'}" if extra else ""), groups,
-                           clean(paid_from, 60), clean(remark, 60) or (wage_type or "WAGES").upper())
+                           clean(paid_from, 60), clean(remark, 60) or (wage_type or "WAGES").upper(), f"{_short(start)} to {_short(end)}")
     for i in ids:
         audit(db, u["id"], "Downloaded bank payment sheet", "wage_comparison", i, f"Combined sheet {start}..{end}")
     return raw

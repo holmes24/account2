@@ -9,6 +9,7 @@ Workflow: Draft -> Submitted -> (Coordinator confirmed) -> Approved.
 * Approval does not create a claim or a payment. Claims are created by a separate action.
 """
 import json
+import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from accounts import allow_doc, finance, sign
@@ -177,6 +178,11 @@ def compute(db, p, *, historical=False):
                 issues.append("Review flagged FE records in Scanify before submission.")
             acct = dict.fromkeys(CATS)
             status = dict.fromkeys(CATS,"FE work")
+        elif (snap and wage_type == "Regular wages" and role in ("Photographer", "Local supervisor")
+              and basis in ("Per day", "Fixed amount") and item.get("qr_emp_id") in (None, "")):
+            field = dict.fromkeys(CATS)
+            acct = dict.fromkeys(CATS)
+            status = dict.fromkeys(CATS, "Manual staff wages")
         elif snap:
             require(qr is not None, f"Row {pos}: select the Scanify employee ID for {label}.")
             require(qr not in seen_ids, f"Row {pos}: Scanify ID {qr} is already used on another row. A team's counts are entered once.")
@@ -212,7 +218,8 @@ def compute(db, p, *, historical=False):
             actual = clean(item.get("actual_staff"), 200)
             if scanify_name and actual and norm(actual) != norm(scanify_name):
                 names = {norm(i["actual_name"]) for i in identity}
-                if norm(actual) not in names and not all(norm(n) in names for n in actual.split("&")):
+                staff_names = re.split(r"\s*&\s*|\s+[x×]\s+", actual, flags=re.I)
+                if norm(actual) not in names and not all(norm(n) in names for n in staff_names):
                     issues.append(f"Identity not confirmed: Scanify ID {qr} belongs to {scanify_name}; field sheet names {actual}. Confirm the mapping in Scanify Data.")
         else:
             if qr is not None:

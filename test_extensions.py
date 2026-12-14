@@ -1229,6 +1229,16 @@ class SupervisorExpenses(Base):
         foot = {r[1]: r[2] for r in ws.iter_rows(values_only=True) if r[1]}
         self.assertEqual((foot["Less deductions"], foot["Net payable"], foot["PAYABLE"]), (-418, 454.31, 454.31))
         self.assertNotIn("Rounded off", foot)
+        self.assertEqual(foot["Account holder"], "Bank account not chosen yet")
+        bank = self.ok(self.acct.post("/api/bank-details", json=dict(name="Expense Payee", bank="Test Bank", account_no="001234567890123456", ifsc="SBIN0001234", employee_name="Expense Payee")))
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/bank", json=dict(beneficiary=bank["id"])))
+        raw = self.acct.get(f"/api/supervisor-expenses/{sid}/xlsx").content
+        foot = {r[1]: r[2] for r in load_workbook(io.BytesIO(raw)).active.iter_rows(values_only=True) if r[1]}
+        self.assertEqual([foot[k] for k in ("Account holder", "Bank name", "Account number", "IFSC")],
+                         ["Expense Payee", "Test Bank", "001234567890123456", "SBIN0001234"])
+        import supervisor_expenses
+        self.assertEqual(sum(float(x["amount"]) for x in supervisor_expenses.parse_sheet(raw)), float(s["total"]))
+        self.assertIn("001234567890123456", self.acct.get(f"/api/supervisor-expenses/{sid}/print").text)
         page = self.acct.get(f"/api/supervisor-expenses/{sid}/print")
         self.assertEqual(page.status_code, 200)
         self.assertIn("PAYABLE TO SUPERVISOR", page.text)
@@ -1564,7 +1574,8 @@ class SupervisorExpenses(Base):
         self.assertEqual(raw.status_code, 200)
         ws = load_workbook(io.BytesIO(raw.content)).active
         self.assertIn("TOTAL", [r[1] for r in ws.iter_rows(values_only=True)])
-        self.assertEqual([r for r in ws.iter_rows(values_only=True)][-1][1], "PAYABLE")
+        labels = [r[1] for r in ws.iter_rows(values_only=True) if r[1]]
+        self.assertEqual(labels[labels.index("PAYABLE") + 1], "BANK DETAILS (PAY TO)")
 
     def test_validation_and_permissions(self):
         base = dict(new_supervisor=dict(name="Check Sup", pc_name="PC Check"), period_start="2026-10-01", period_end="2026-10-31")
@@ -1809,6 +1820,8 @@ class ProcessSheetDec2026(Base):
         st = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))["settlement"]
         # The whole ₹500 comes off a ₹300 sheet: it goes ₹200 into minus, and that ₹200 stays owed on the advance.
         self.assertEqual((st["advance"], st["payable"], st["excess"]), ("500", "0", "200"))
+        row = next(x for x in self.ok(self.acct.get("/api/supervisor-expenses"))["items"] if x["id"] == sid)
+        self.assertEqual((row["total"], row["less"], row["net_payable"], row["payable"]), ("300", "500", "-200", "0"))
         adv = next(a for a in self.ok(self.acct.get("/api/supervisor-expenses/advances"))["items"] if a["supervisor"] == sup)
         self.assertEqual((adv["adjusted"], adv["outstanding"]), ("300", "200"))
         stmt = self.ok(self.acct.get(f"/api/supervisor-expenses/statement/{sup}"))

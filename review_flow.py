@@ -448,6 +448,7 @@ def summary(db, u, entity, eid):
     st = s["settlement"]
     return dict(sheet=info, kind="Expenses", items=items, total=s["total"], deductions=st["deductions"], advance=st["advance"],
                 company_qr=st["company_qr"], old_balance=st.get("old_balance", "0"), hold=st["hold"], payable=st["payable"],
+                **{k: v for k, v in se.signed(st).items() if k != "old_balance"},
                 final_remark=s.get("final_remark") or "", note=s.get("note") or "")
 
 

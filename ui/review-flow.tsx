@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Bell,Check,Download,MessageSquareWarning,Plus,X} from 'lucide-react';
 import {api,Modal} from './lib';
-import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr} from './workbench';
+import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,Signed} from './workbench';
 import {BankForm,bankLabel} from './bank';
 
 /* Checking stages, remarks, notices, the coordinator's view, the review timeline and the wage registers
@@ -158,7 +158,7 @@ export function SheetSummary({entity,id,user,close}:any){
    <ReviewPanel entity={entity} id={id} user={user} changed={load}/>
    {d.kind==='Wages'?<DataTable search={false} rows={d.items} cols={[{key:'row',label:'Worker / team'},{key:'name',label:'Paid to'},{key:'work',label:'Work'},{key:'rate',label:'Rate',money:true},{key:'amount',label:'Amount',money:true},{key:'remarks',label:'Remarks'}]}/>
     :<DataTable search={false} rows={d.items} cols={[{key:'date',label:'Date',date:true},{key:'description',label:'Description'},{key:'heads',label:'Heads'},{key:'amount',label:'Amount',money:true},{key:'cut',label:'Cut',money:true},{key:'narration',label:'Narration',render:(r:any)=><>{r.narration||'—'}{r.faulty&&<small className="fs-red"> Faulty bill: {r.faulty}</small>}</>}]}/>}
-   <div className="fs-sum mt"><div><span>Total</span><b>{inr(d.total)}</b></div>{d.kind==='Expenses'&&<><div><span>Deductions</span><b>{inr(d.deductions)}</b></div><div><span>Advance / QR / old balance</span><b>{inr(String(Number(d.advance)+Number(d.company_qr)+Number(d.old_balance)))}</b></div><div className="fs-pay"><span>Payable</span><b>{inr(d.payable)}</b></div></>}</div>
+   <div className="fs-sum mt"><div><span>Total</span><b>{inr(d.total)}</b></div>{d.kind==='Expenses'&&<><div><span>Deductions</span><b>{inr(d.deductions)}</b></div><div><span>Advance / QR / old balance</span><b>{inr(String(Number(d.advance)+Number(d.company_qr)+Number(d.old_balance)))}</b></div>{Number(d.held)>0&&<div><span>Held</span><b>{inr(d.held)}</b></div>}{Number(d.released)>0&&<div><span>Held amount released</span><b>+ {inr(d.released)}</b></div>}<div className="fs-pay"><span>{Number(d.net_payable)<0?'Supervisor owes (minus)':'Payable'}</span><b><Signed v={d.net_payable}/></b></div></>}</div>
    {d.final_remark&&<Note>Narration: {d.final_remark}</Note>}
   </>}</div>
  </Modal>;

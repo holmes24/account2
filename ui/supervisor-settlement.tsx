@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import {Plus,X} from 'lucide-react';
 import {api,Modal} from './lib';
-import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,ddmmyyyy} from './workbench';
+import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,ddmmyyyy} from './workbench';
 
 /* The settlement at the foot of a supervisor's sheet, worked out the way the accountant writes it on paper:
    Total expense, less deductions, less advance, less company QR payment = payable, "say Rs." in whole rupees. */
@@ -53,10 +53,10 @@ export function Statement({supervisor,close,open}:any){
      :<tr><td colSpan={6} className="muted">No advances given.</td></tr>}
    </tbody></table></div>
    <h3 className="mt">Expense sheets</h3>
-   <div className="dt-wrap"><table className="dt"><thead><tr><th>Period</th><th className="num">Claimed</th><th className="num">Cuts</th><th className="num">Advance taken off</th><th className="num">Payable</th><th>Status</th><th>Payments</th></tr></thead><tbody>
-    {d.sheets.length?d.sheets.map((x:any)=><tr key={x.id} className={open?'clickable':''} onClick={()=>open&&open(x.id)}><td>{ddmmyyyy(x.period_start)} – {ddmmyyyy(x.period_end)}</td><td className="num">{inr(x.total)}</td><td className="num">{Number(x.deductions)>0?'− '+inr(x.deductions):''}</td><td className="num">{Number(x.advance)>0?'− '+inr(x.advance):''}</td><td className="num"><b>{inr(x.payable)}</b></td>
-     <td>{x.state}{x.state==='Part paid'&&<small>{inr(x.balance)} still to pay</small>}</td><td>{x.pays.map((p:any,i:number)=><small key={i}>{ddmmyyyy(p.paid_on)} · {inr(p.amount)} · {p.mode}{p.utr?' '+p.utr:''}</small>)}</td></tr>)
-     :<tr><td colSpan={7} className="muted">No expense sheets.</td></tr>}
+   <div className="dt-wrap"><table className="dt"><thead><tr><th>Period</th><th className="num">Claimed</th><th className="num">Cuts</th><th className="num">Advance taken off</th><th className="num">Other (QR, held, old balance)</th><th className="num">Payable</th><th>Status</th><th>Payments</th></tr></thead><tbody>
+    {d.sheets.length?d.sheets.map((x:any)=><tr key={x.id} className={open?'clickable':''} onClick={()=>open&&open(x.id)}><td>{ddmmyyyy(x.period_start)} – {ddmmyyyy(x.period_end)}</td><td className="num">{inr(x.total)}</td><td className="num">{Number(x.deductions)>0?'− '+inr(x.deductions):''}</td><td className="num">{Number(x.advance)>0?'− '+inr(x.advance):''}</td><td className="num">{(o=>o>0?'− '+inr(String(o)):o<0?'+ '+inr(String(-o)):'')(Math.round((Number(x.less)-Number(x.deductions)-Number(x.advance))*100)/100)}</td><td className="num"><b><Signed v={x.net_payable} note="supervisor owes"/></b></td>
+     <td>{x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?'Nothing to pay':x.state}{x.state==='Part paid'&&<small>{inr(x.balance)} still to pay</small>}</td><td>{x.pays.map((p:any,i:number)=><small key={i}>{ddmmyyyy(p.paid_on)} · {inr(p.amount)} · {p.mode}{p.utr?' '+p.utr:''}</small>)}</td></tr>)
+     :<tr><td colSpan={8} className="muted">No expense sheets.</td></tr>}
    </tbody></table></div>
   </div>
   {add&&<AdvanceForm supervisor={sup.id} name={sup.name} kind={add} close={()=>A('')} saved={async()=>{A('');await load()}}/>}

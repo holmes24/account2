@@ -26,7 +26,7 @@ function PeriodSheet(){
  const ready=from&&to&&from<=to;
  const href=`/api/bank-sheets?start=${from}&end=${to}&wage_type=${encodeURIComponent(type)}&rows=${which}&${opts.query}`;
  const [err,E]=useState('');
- return <Section title="Weekly bank payment sheet" sub="Download one Excel to pay from: every approved wage sheet with work in these dates, with each worker's bank account on the same row.">
+ return <Section title="Weekly bank payment sheet" sub="Includes approved sheets across all ULBs fully within these dates. Use Final wages for signatures and Bank payments to record paid dates.">
   <div className="fields six">
    <L label="From"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
    <L label="To"><input type="date" value={to} onChange={e=>T(e.target.value)}/></L>
