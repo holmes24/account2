@@ -33,7 +33,7 @@ export function ReviewPanel({entity,id,user,changed}:any){
    <b>{s.done?<Check size={13}/>:null} {s.stage}</b>
    <small>{s.done?(s.stage==='Signatory approval'?`Approved ${when(s.at)}`:`${s.by}${s.on_behalf?' for '+s.on_behalf:''}${s.at?' · '+when(s.at):''}`):s.current?'Waiting':'Not yet'}</small>
    {s.done&&s.note&&s.stage!=='Signatory approval'&&<small className="muted">“{s.note}”</small>}</li>)}</ol>
-  {at&&<p className="muted small" style={{margin:'6px 0'}}>{STAGE_HELP[at]} {at==='Signatory approval'&&d.open_remarks>0?`${d.open_remarks} remark(s) must be closed first.`:''}</p>}
+  {at&&<p className="muted small" style={{margin:'6px 0'}}>{at==='Second check'&&d.can?.single_checker_test?'Local testing: you can complete the second check with the same login.':STAGE_HELP[at]} {at==='Signatory approval'&&d.open_remarks>0?`${d.open_remarks} remark(s) must be closed first.`:''}</p>}
   {d.editable?.length>0&&<div className="wb-grid">
    {recheck?<><Note>The PC proposed deductions. Both checks must review the amounts before final approval.</Note>
     <L label="Deduction decision"><select value={decision} onChange={e=>decide(e.target.value)}>

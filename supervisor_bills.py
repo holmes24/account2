@@ -1,9 +1,7 @@
 """Bill photos sent by field supervisors (WhatsApp photos of tickets, receipts, app screenshots).
 
 The accountant uploads the photos for a supervisor. FieldLedger reads each photo with the local OCR
-(Tesseract) and suggests a date, category and amount where the print is clear. Nothing is added to an
-expense sheet by itself: the accountant checks each photo, corrects the suggestion and presses
-"Add to sheet", which adds one line to the supervisor's draft sheet with the photo linked to it.
+(Tesseract) and suggests a date, category and amount where the print is clear. Clear receipts can populate a draft. Ambiguous receipts wait for Accounts.
 Handwritten slips and Marathi/Hindi print are usually not readable; then the accountant types the figures.
 """
 import hashlib
@@ -172,8 +170,51 @@ def _ocr(raw, ext):
         return ""
 
 
-def upload(db, u, supervisor, name, raw):
-    se.writer(u)
+def receipt_period(db, sup, when):
+    from calendar import monthrange
+    from datetime import date, timedelta
+    dt = date.fromisoformat(when)
+    for scope in (f"sup:{sup['id']}", f"ulb:{sup['ulb']}", "accounts"):
+        cycle = db.execute("SELECT start,end FROM fs_cycle WHERE scope=?", (scope,)).fetchone()
+        if cycle:
+            anchor = date.fromisoformat(cycle["start"])
+            size = (date.fromisoformat(cycle["end"]) - anchor).days + 1
+            require(size > 0, "Invalid cycle.")
+            start = dt - timedelta(days=(dt-anchor).days % size)
+            return start.isoformat(), (start + timedelta(days=size-1)).isoformat()
+    a,b = (1,10) if dt.day <= 10 else (11,20) if dt.day <= 20 else (21,monthrange(dt.year,dt.month)[1])
+    return dt.replace(day=a).isoformat(), dt.replace(day=b).isoformat()
+
+
+def _auto_receipt(db, u, sup, bid, text, g):
+    from datetime import date
+    from decimal import Decimal
+    when, category, amount = (g.get(k) for k in ("date", "category", "amount"))
+    require(when and category in se.CATEGORIES and amount and Decimal(amount) <= se.LARGE_AMOUNT, "Check receipt details.")
+    require(when <= now()[:10] and not sup["archived"], "Check date and supervisor.")
+    dates = re.findall(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b", text)
+    require(len(dates)==1 and date(*map(int,reversed(dates[0]))).isoformat()==when, "Check receipt date.")
+    require(sum(bool(re.search(pattern,text.lower())) for _,pattern in _CATS)==1, "Check category.")
+    totals = re.findall(r"(?im)^\s*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|₹)?\s*"+_NUM+r"[ |/-]*$", text)
+    require(len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount), "Check total.")
+    require(not re.search(r"(?i)\b(qr|upi|advance|refund|balance|credit|due|paid by company)\b",text), "Check payment.")
+    start,end = receipt_period(db, sup, when)
+    sid = sup["id"]
+    require(not se.overlapping(db,sid,start,end), "Check overlapping periods.")
+    require(not db.execute("SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start<=? AND period_end>=? AND status IN ('Open','Settled')",
+                           (sid,end,start)).fetchone(), "Comparison already started.")
+    for row in db.execute("SELECT l.amounts FROM fs_expense_line l JOIN fs_expense_sheet e ON e.id=l.sheet WHERE e.supervisor=? AND l.date=?", (sid,when)):
+        require(Decimal(json.loads(row[0]).get(category,"0")) != Decimal(amount), "Possible duplicate.")
+    out = se._save_bill(db,u,dict(supervisor=sid,period_start=start,period_end=end,bill=f"Photo {bid}",
+        lines=[dict(date=when,description=category,amounts={category:amount},note=f"Auto-read bill photo {bid}")]))
+    line = db.execute("SELECT max(id) FROM fs_expense_line WHERE sheet=?", (out["id"],)).fetchone()[0]
+    db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,done_by=?,done_at=? WHERE id=?", (out["id"],line,u["id"],now(),bid))
+    audit(db,u["id"],"Auto-added bill photo to draft","fs_bill",bid,f"Sheet {out['id']}")
+    return dict(date=when,category=category,amount=amount,start=start,end=end)
+
+
+def upload(db, u, supervisor, name, raw, auto=False):
+    supervisor = se.submission_owner(db,u,supervisor)
     sup = se._supervisor(db, int(supervisor))
     name = Path(str(name or "bill.jpg").replace("\\", "/")).name[:200]
     ext = Path(name).suffix.lower()
@@ -196,11 +237,21 @@ def upload(db, u, supervisor, name, raw):
     target = DATA / "files" / digest
     if not target.exists():
         tmp = target.with_suffix(".tmp"); tmp.write_bytes(raw); tmp.replace(target)
-    text = _ocr(raw, ext)
+    text = _ocr(raw, ext).replace("\r\n", "\n")
     g = guess(text)
     bid = insert(db, "fs_bill", supervisor=sup["id"], name=name, digest=digest, uploaded_by=u["id"], uploaded_at=now(),
                  text=text[:20000], guess=json.dumps(g), status="To check")
     audit(db, u["id"], "Uploaded bill photo", "fs_bill", bid, f"{sup['name']} · {name}")
+    if auto and ext != ".pdf":
+        db.execute("SAVEPOINT auto_receipt")
+        try:
+            added = _auto_receipt(db,u,sup,bid,text,g)
+        except (ValueError, OverflowError):
+            db.execute("ROLLBACK TO auto_receipt")
+        else:
+            return dict(id=bid, duplicate=False, added=added)
+        finally:
+            db.execute("RELEASE auto_receipt")
     return dict(id=bid, duplicate=False)
 
 

@@ -312,6 +312,7 @@ def mark_paid(db, u, p, source="Manual"):
     mode: Bank transfer (needs the saved bank account and UTR), UPI (UPI transaction ID; paid_to = UPI ID or phone),
     Cash (voucher number optional; paid_to = who received it) or Cheque (cheque number)."""
     finance(u)
+    require(p.get("signed_sheet") is True, "Confirm that the final expense sheet was signed before recording payment.")
     items = p.get("items")
     require(isinstance(items, list) and 0 < len(items) <= 2000, "Choose the sheets to mark as paid.")
     paid_on = _paid_on(p.get("paid_on"))
@@ -350,7 +351,7 @@ def mark_paid(db, u, p, source="Manual"):
         version = _bump(db, sid)
         to = f"to {s['holder']} ····{(s['account_no'] or '')[-4:]}" if bank else f"to {paid_to or s['name']}"
         se._history(db, u, sid, version, "Payment recorded" if not left else "Part payment recorded",
-                    f"{_inr(amount)} paid {_ddmm(paid_on)} by {describe(mode, utr)} {to}"
+                    f"Signed sheet confirmed. {_inr(amount)} paid {_ddmm(paid_on)} by {describe(mode, utr)} {to}"
                     + (f" from {paid_from}" if paid_from else "") + (f". {_inr(left)} still to pay." if left else ". Fully paid."))
         done.append(wid)
         total += amount
@@ -602,7 +603,7 @@ def _read_sheet(raw):
     return out
 
 
-def import_preview(db, u, document, default_paid_on="", default_paid_from="", commit=False):
+def import_preview(db, u, document, default_paid_on="", default_paid_from="", commit=False, signed_sheet=False):
     import wage_payments as wp
     finance(u)
     doc = allow_doc(db, u, document)
@@ -647,7 +648,7 @@ def import_preview(db, u, document, default_paid_on="", default_paid_from="", co
             groups.setdefault((row["paid_on"], row["paid_from"]), []).append(row)
         count, total = 0, Decimal(0)
         for (paid_on, paid_from), group in groups.items():
-            res = mark_paid(db, u, dict(paid_on=paid_on, paid_from=paid_from, note=f"Imported from {doc['name']}",
+            res = mark_paid(db, u, dict(signed_sheet=signed_sheet, paid_on=paid_on, paid_from=paid_from, note=f"Imported from {doc['name']}",
                                         items=[dict(sheet=x["sheet"], utr=x["utr"], amount=x["amount"]) for x in group]), source="Sheet upload")
             db.executemany("INSERT INTO fs_import_row(payment,digest) VALUES (?,?)", [(pid, doc["digest"]) for pid in res["ids"]])
             count += res["count"]

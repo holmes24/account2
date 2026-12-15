@@ -33,8 +33,7 @@ test('All dates preserves the repeating expense cycle', async ({ page }) => {
   await ulb.selectOption('');
   await ulb.selectOption('East ULB');
   const save = page.getByRole('button', {name:'Use as repeating cycle'});
-  await save.click();
-  await expect(page.getByText('Choose a start and end date for the repeating cycle.')).toBeVisible();
+  await expect(page.getByLabel('Period from', {exact:true})).not.toHaveValue('');
   const from = page.getByLabel('Period from', {exact:true});
   const to = page.getByLabel('Period to', {exact:true});
   await from.fill('2026-12-03');

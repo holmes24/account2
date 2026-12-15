@@ -29,6 +29,7 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   }});
   expect(sheet.ok()).toBe(true);
   await page.getByRole('button',{name:'Expenses',exact:true}).click();
+  await page.getByRole('button',{name:'All dates',exact:true}).click();
   await page.getByRole('button',{name:'Missing bills 1',exact:true}).click();
   await page.getByRole('button',{name:'Audit fixture',exact:true}).click();
   const review=page.getByRole('dialog');
@@ -64,7 +65,7 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   await expect(save).toBeDisabled();
   await amount.fill('35.50');
   await expect(save).toBeEnabled();
-  await expect(dialog.locator('[data-label="Line total"]')).toContainText('35.50');
+  await expect(dialog.locator('tfoot')).toContainText('35.50');
   await page.setViewportSize({width:390,height:844});
   await expect(choices).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

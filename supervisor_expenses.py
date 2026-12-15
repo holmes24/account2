@@ -462,8 +462,22 @@ def _describe(line):
     return f"{_ddmm(line['date'])} {line['description'] or '-'} ({parts}){' · ' + line['payment_mode'] if line['payment_mode'] else ''}"
 
 
+def submission_owner(db, u, supervisor):
+    if u["role"] != "FS":
+        writer(u)
+        return int(supervisor)
+    assigned = rows(db, "SELECT id FROM fs_supervisor WHERE person=? AND archived IS NULL", (u["id"],))
+    require(len(assigned) == 1 and int(supervisor) in (0, assigned[0]["id"]),
+            "Accounts must link your login to one active supervisor before you can submit bills.")
+    return assigned[0]["id"]
+
+
 def find_sheet(db, u, supervisor, start, end):
     reader(u)
+    return _find_sheet(db, supervisor, start, end)
+
+
+def _find_sheet(db, supervisor, start, end):
     r = db.execute("SELECT id,version FROM fs_expense_sheet WHERE supervisor=? AND period_start=? AND period_end=?", (supervisor, start, end)).fetchone()
     return dict(r) if r else None
 
@@ -481,6 +495,10 @@ def _ddmm(d):
 def add_bill(db, u, p):
     """Save a bill. Adds to the supervisor's sheet for the same period if one exists; otherwise creates it."""
     writer(u)
+    return _save_bill(db, u, p)
+
+
+def _save_bill(db, u, p):
     if p.get("supervisor"):
         sid_sup = int(p["supervisor"])
         sup = _supervisor(db, sid_sup)
@@ -493,7 +511,7 @@ def add_bill(db, u, p):
     require(lines, "Add at least one dated line item.")
     submitted = day(p["submitted_on"]) if p.get("submitted_on") else ""
     bill = clean(p.get("bill"), 200)
-    existing = find_sheet(db, u, sid_sup, *period)
+    existing = _find_sheet(db, sid_sup, *period)
     if p.get("into_sheet"):
         target = one(db, "SELECT * FROM fs_expense_sheet WHERE id=?", (int(p["into_sheet"]),))
         require(target["supervisor"] == sid_sup, "That sheet belongs to another supervisor.")
@@ -563,6 +581,31 @@ def _totals(lines):
     return {k: fmt(v) for k, v in totals.items()}, fmt(sum(totals.values(), Decimal(0)))
 
 
+def _renamed_pairs(db, s):
+    """Offer only an exact-period draft correction to the supervisor matching the edited name."""
+    if (s["status"] or "Draft") != "Draft" or not s["name"].strip():
+        return []
+    master = _supervisor(db, s["supervisor"])
+    def norm(v):
+        return (v or "").strip().casefold()
+    pairs = []
+    for other in rows(db, """SELECT e.*,m.code supervisor_code,m.name master_name,m.pc master_pc
+            FROM fs_expense_sheet e JOIN fs_supervisor m ON m.id=e.supervisor
+            WHERE e.period_start=? AND e.period_end=? AND e.supervisor!=?
+            AND coalesce(e.status,'Draft')='Draft' AND lower(trim(e.name))=lower(trim(?))""",
+            (s["period_start"],s["period_end"],s["supervisor"],s["name"])):
+        if master["pc"] != other["master_pc"] or any(norm(s[k]) != norm(other[k]) for k in ("ulb","pc_name","phone")):
+            continue
+        edited = norm(master["name"]) != norm(s["name"])
+        if edited == (norm(other["master_name"]) != norm(other["name"])):
+            continue
+        src,dst = (s,other) if edited else (other,s)
+        pairs.append(dict(source=src["id"],target=dst["id"],source_code=src["supervisor_code"],
+                          target_code=dst["supervisor_code"],original=master["name"] if edited else other["master_name"],
+                          version=src["version"],into_version=dst["version"]))
+    return pairs
+
+
 def detail(db, u, sheet_id):
     reader(u)
     s = _sheet_row(db, sheet_id)
@@ -587,6 +630,7 @@ def detail(db, u, sheet_id):
     # Payable is what the accountant passed: claimed less their deductions, advances and company QR, in whole rupees.
     s["checks"]["payable_total"] = s["settlement"]["payable"]
     s["overlaps"] = overlapping(db, s["supervisor"], s["period_start"], s["period_end"], exclude=sheet_id)
+    s["renamed_pairs"] = _renamed_pairs(db,s) if u["role"] in WRITERS else []
     s["others"] = rows(db, "SELECT id,version,period_start,period_end,status FROM fs_expense_sheet WHERE supervisor=? AND id!=? ORDER BY period_start", (s["supervisor"], sheet_id))
     import supervisor_payments
     s["pay"] = supervisor_payments.summary(db, s)
@@ -908,7 +952,22 @@ def merge_sheets(db, u, source_id, p):
     writer(u)
     src, dst = _sheet_row(db, source_id), _sheet_row(db, int(p.get("into") or 0))
     require(src["id"] != dst["id"], "Choose a different sheet to merge into.")
-    require(src["supervisor"] == dst["supervisor"], "Only sheets of the same field supervisor can be merged.")
+    if src["supervisor"] != dst["supervisor"]:
+        pair = next((x for x in _renamed_pairs(db,src) if x["source"]==source_id and x["target"]==dst["id"]), None)
+        require(pair and p.get("confirm_move") == pair and p.get("version") is not None and p.get("into_version") is not None,
+                "Only a confirmed renamed draft can move between supervisor IDs. Refresh both drafts.")
+        require(not src["beneficiary"] and not src.get("final_remark") and not src.get("received_at"),
+                "Check the source bank account, received sheet or final remarks before moving this draft.")
+        require(not db.execute("SELECT 1 FROM fs_adjust WHERE sheet=? UNION ALL SELECT 1 FROM fs_qr_entry q JOIN fs_expense_line l ON l.id=q.line WHERE l.sheet=? AND q.advance IS NOT NULL",
+                               (source_id,source_id)).fetchone(), "Resolve the source supervisor’s adjustments and QR advances first.")
+        require(not db.execute("SELECT 1 FROM fs_upload WHERE sheet IN (?,?) OR (supervisor IN (?,?) AND period_start=? AND period_end=?)",
+                               (source_id,dst["id"],src["supervisor"],dst["supervisor"],src["period_start"],src["period_end"])).fetchone(),
+                "These drafts have supervisor comparisons. Review them before moving expenses.")
+        require(not db.execute("SELECT 1 FROM fs_bill a JOIN fs_bill b ON a.digest=b.digest WHERE a.sheet=? AND b.supervisor=?",
+                               (source_id,dst["supervisor"])).fetchone(), "The destination already has a copy of a bill.")
+    require(not db.execute("SELECT 1 FROM fs_payment WHERE sheet=?", (source_id,)).fetchone(),"This sheet has payment history.")
+    require(not db.execute("SELECT 1 FROM review_remark WHERE entity='fs_expense_sheet' AND entity_id=? UNION ALL SELECT 1 FROM review_step WHERE entity='fs_expense_sheet' AND entity_id=?", (source_id,source_id)).fetchone(),
+            "This draft has a review history. It cannot be merged.")
     unlocked(src)
     unlocked(dst)
     for key, label in (("version", "This sheet"), ("into_version", "The other sheet")):
@@ -916,6 +975,7 @@ def merge_sheets(db, u, source_id, p):
             require(int(p[key]) == (src if key == "version" else dst)["version"], f"{label} changed since you opened it. Reload and try again.")
     lines = _lines(db, source_id)
     start, end = _widen(db, dst, (src["period_start"], src["period_end"]))
+    db.execute("UPDATE fs_bill SET sheet=?, supervisor=? WHERE sheet=?", (dst["id"],dst["supervisor"],source_id))
     db.execute("UPDATE fs_expense_line SET sheet=? WHERE sheet=?", (dst["id"], source_id))
     sets, args = ["version=version+1", "modified=?"], [now()]
     if src["submitted_on"] and not dst["submitted_on"]:
@@ -925,9 +985,9 @@ def merge_sheets(db, u, source_id, p):
     db.execute("UPDATE fs_adjust SET sheet=? WHERE sheet=?", (dst["id"], source_id))
     version = one(db, "SELECT version FROM fs_expense_sheet WHERE id=?", (dst["id"],))["version"]
     _history(db, u, dst["id"], version, "Merged another supervisor expense sheet into this one",
-             dict(merged_from=f"{_ddmm(src['period_start'])} to {_ddmm(src['period_end'])}", period=[start, end], lines=len(lines),
+             dict(source_sheet=source_id, source_code=src["supervisor_code"], destination_code=dst["supervisor_code"], merged_from=f"{_ddmm(src['period_start'])} to {_ddmm(src['period_end'])}", period=[start, end], lines=len(lines),
                   amount=_totals(lines)[1], added=[_describe(x) for x in lines]))
-    db.execute("DELETE FROM fs_expense_history WHERE sheet=?", (source_id,))
+    db.execute("UPDATE fs_expense_history SET sheet=? WHERE sheet=?", (dst["id"],source_id))
     db.execute("DELETE FROM fs_expense_sheet WHERE id=?", (source_id,))
     return dict(id=dst["id"], version=version)
 
@@ -1301,7 +1361,7 @@ def _sum_by_category(items):
 
 
 def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
-    writer(u)
+    supervisor = submission_owner(db, u, supervisor)
     import hashlib
     from database import DATA
     sup = _supervisor(db, int(supervisor))
@@ -1313,11 +1373,17 @@ def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
     path = DATA / "files" / digest
     if not path.exists():
         path.write_bytes(raw)
-    found = find_sheet(db, u, sup["id"], *period)
+    found = _find_sheet(db, sup["id"], *period)
+    if u["role"] == "FS":
+        require(all(period[0] <= x["date"] <= period[1] for x in items), "Check the sheet dates against the selected period.")
+        require(not db.execute("SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
+                               (supervisor, *period)).fetchone(), "Already submitted. Contact Accounts for a correction.")
     sheet_id = found["id"] if found else None
     if sheet_id:
         unlocked(_sheet_row(db, sheet_id))
     rows_ = compare_items(_period_records(db, supervisor, period, sheet_id), items, period)
+    if sheet_id:
+        db.execute("UPDATE fs_expense_sheet SET received_at=coalesce(nullif(received_at,''),?) WHERE id=?", (now(), sheet_id))
     uid = insert(db, "fs_upload", supervisor=sup["id"], period_start=period[0], period_end=period[1], sheet=sheet_id,
                  sheet_version=found["version"] if found else 0, file_name=clean(file_name, 200) or "supervisor-sheet.xlsx", digest=digest,
                  received=now(), uploader=u["id"], items=json.dumps(items), rows=json.dumps(rows_), status="Open")

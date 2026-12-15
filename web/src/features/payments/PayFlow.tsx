@@ -140,7 +140,8 @@ function ExpensePay({ id }: { id: number }) {
     setError('');
     setBusy(true);
     try {
-      await api('supervisor-payments', { paid_on: paidOn, paid_from: paidFrom, mode, items: [{ sheet: s.id, amount: amount.trim() }] });
+      if (!window.confirm('Have you checked the signed final expense sheet for this payment?')) return;
+      await api('supervisor-payments', { signed_sheet: true, paid_on: paidOn, paid_from: paidFrom, mode, items: [{ sheet: s.id, amount: amount.trim() }] });
       await qc.invalidateQueries();
       setStep(2);
       toast('Payment recorded.');

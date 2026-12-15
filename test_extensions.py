@@ -1086,6 +1086,29 @@ class FoodingWeeks(Base):
 
 
 class SupervisorExpenses(Base):
+    def test_renamed_draft_confirmation(self):
+        url = "/api/supervisor-expenses"
+        def make(name,amount,details):
+            body = dict(new_supervisor=dict(name=name,pc_name="Merge PC",ulb="Test"),
+                        period_start="2026-12-09",period_end="2026-12-16",
+                        lines=[dict(date="2026-12-10",amounts={"Xerox":amount},details=details)])
+            return self.ok(self.acct.post(url,json=body))["id"]
+        dst = make("Merge A","50",{})
+        src = make("Merge B","80",dict(cuts={"Xerox":"20"},category_qr={"Xerox":"30"}))
+        get = lambda i:self.ok(self.acct.get(f"{url}/{i}"))
+        self.assertFalse(get(dst)["renamed_pairs"])
+        self.ok(self.acct.post(f"{url}/{src}",json=dict(version=get(src)["version"],name="Merge A")))
+        pair = get(dst)["renamed_pairs"][0]
+        self.assertEqual(get(src)["renamed_pairs"],[pair])
+        body = dict(into=dst,version=pair["version"],into_version=pair["into_version"])
+        merge = lambda **extra:self.acct.post(f"{url}/{src}/merge",json={**body,**extra})
+        self.assertEqual(merge().status_code,400)
+        self.assertEqual(merge(confirm_move=pair,version=0).status_code,400)
+        self.ok(merge(confirm_move=pair))
+        s=get(dst)
+        self.assertEqual((len(s["lines"]),s["total"],s["settlement"]["payable"]),(2,"130","80"))
+        self.assertFalse(s["renamed_pairs"])
+
     def test_overlapping_sheets_merge_delete_and_large_amounts(self):
         new = dict(name="Overlap Sup", pc_name="Overlap PC", ulb="Panvel")
         a = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(new_supervisor=new, period_start="2026-10-11", period_end="2026-10-20",
@@ -1142,13 +1165,14 @@ class SupervisorExpenses(Base):
         self.ok(self.sig.post(f"/api/supervisor-expenses/{sid}/action", json=dict(action="Approve", note="checked bills")))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["approved_amount"], s["pay"]["balance"]), ("Unpaid", "500", "500"))
-        pay = dict(paid_on="2026-09-10", paid_from="YES BANK", items=[dict(sheet=sid, utr="FSUTR0001", amount="200")])
+        pay = dict(signed_sheet=True, paid_on="2026-09-10", paid_from="YES BANK", items=[dict(sheet=sid, utr="FSUTR0001", amount="200")])
         self.assertEqual(self.acct.post("/api/supervisor-payments", json=pay).status_code, 400, "Bank account needed first")
         self.assertEqual(self.acct.get(f"/api/supervisor-expenses/{sid}/bank-sheet").status_code, 400)
         bid = self.ok(self.acct.post("/api/bank-details", json=dict(name="Pay Sup", account_no="12345678901", ifsc="SBIN0001234", bank="STATE BANK OF INDIA",
                                                                     source="Field supervisor")))["id"]
         self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/bank", json=dict(beneficiary=bid)))
         self.assertEqual(self.acct.get(f"/api/supervisor-expenses/{sid}/bank-sheet").status_code, 200)
+        self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(pay, signed_sheet=False)).status_code, 400)
         self.ok(self.acct.post("/api/supervisor-payments", json=pay))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["paid"], s["pay"]["balance"]), ("Part paid", "200", "300"))
@@ -1170,7 +1194,8 @@ class SupervisorExpenses(Base):
         self.assertIn("Expenses > Pay supervisors", self.acct.post("/api/wage-payments/import", json=dict(document=doc)).json()["detail"])
         preview = self.ok(self.acct.post("/api/supervisor-payments/import", json=dict(document=doc)))
         self.assertEqual([(x["sheet"], x["amount"], x["paid_on"]) for x in preview["ready"]], [(sid, "300", "2026-09-12")])
-        self.ok(self.acct.post("/api/supervisor-payments/import", json=dict(document=doc, commit=True)))
+        self.assertEqual(self.acct.post("/api/supervisor-payments/import", json=dict(document=doc, commit=True)).status_code, 400)
+        self.ok(self.acct.post("/api/supervisor-payments/import", json=dict(document=doc, commit=True, signed_sheet=True)))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["balance"]), ("Paid", "0"))
         listed = self.ok(self.acct.get("/api/supervisor-payments?search=Pay%20Sup"))
@@ -1269,7 +1294,7 @@ class SupervisorExpenses(Base):
         names = [c.value for c in bank[head]]
         vals = [c.value for c in bank[head + 1]]
         self.assertEqual((vals[names.index("DEDUCTIONS")], vals[names.index("ADVANCE ADJUSTED")], vals[names.index("AMOUNT")]), (418, 2000, 454.31))
-        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-09-12", items=[dict(sheet=sid, utr="NWUTR454")])))
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-09-12", items=[dict(sheet=sid, utr="NWUTR454")])))
         nxt = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=s["supervisor"], period_start="2026-08-22", period_end="2026-08-30",
                                                                            overlap="separate", lines=[L(25, "Copies", {"Xerox": "40"})])))["id"]
         n = self.ok(self.acct.get(f"/api/supervisor-expenses/{nxt}"))["settlement"]
@@ -1338,10 +1363,10 @@ class SupervisorExpenses(Base):
         self.checks("expense", first)
         self.ok(self.sig.post(f"/api/supervisor-expenses/{first}/action", json=dict(action="Approve")))
         # Part paid in cash with no voucher and no bank account, the rest by UPI; a bank transfer still needs the bank account.
-        self.assertIn("bank account", self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-06", items=[dict(sheet=first, utr="UTR12345")])).json()["detail"])
-        self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-06", mode="Barter", items=[dict(sheet=first)])).status_code, 400)
-        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-06", mode="Cash", paid_to="Mode Sup", items=[dict(sheet=first, amount="200")])))
-        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-10-07", mode="UPI", paid_from="GPay", items=[dict(sheet=first)])))
+        self.assertIn("bank account", self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-10-06", items=[dict(sheet=first, utr="UTR12345")])).json()["detail"])
+        self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-10-06", mode="Barter", items=[dict(sheet=first)])).status_code, 400)
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-10-06", mode="Cash", paid_to="Mode Sup", items=[dict(sheet=first, amount="200")])))
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-10-07", mode="UPI", paid_from="GPay", items=[dict(sheet=first)])))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{first}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["paid"]), ("Paid", "440"))
         self.assertEqual([(x["mode"], x["utr"], x["holder"]) for x in s["pay"]["payments"]], [("Cash", "", "Mode Sup"), ("UPI", "", "Mode Sup")])
@@ -1423,8 +1448,8 @@ class SupervisorExpenses(Base):
         self.assertEqual((s["status"], s["total"], s["bills_awaited"]), ("Approved", "1500", 0))
         self.assertEqual(self.acct.get(f"/api/supervisor-expenses/bills/{b}/file").status_code, 200)
         # Paid Excel follows the "How paid" filter.
-        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-11-06", mode="Cash", items=[dict(sheet=sheet, amount="200")])))
-        self.ok(self.acct.post("/api/supervisor-payments", json=dict(paid_on="2026-11-07", mode="UPI", items=[dict(sheet=sheet, utr="UPI55443322")])))
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-11-06", mode="Cash", items=[dict(sheet=sheet, amount="200")])))
+        self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-11-07", mode="UPI", items=[dict(sheet=sheet, utr="UPI55443322")])))
         def modes(q):
             ws = load_workbook(io.BytesIO(self.acct.get("/api/supervisor-payments/xlsx" + q).content)).active
             return sorted({r[1] for r in ws.iter_rows(min_row=2, values_only=True) if r[0] != "Total"})
@@ -1777,6 +1802,52 @@ class ProcessSheetDec2026(Base):
                                                                        period_start=start, period_end=end,
                                                                        lines=[dict(date=start, description="copies", amounts={"Xerox": "300"}, **line)])))
         return a["id"]
+
+    def test_rejected_qr_never_reduces_another_bill(self):
+        url = "/api/supervisor-expenses"
+        sid = self.ok(self.acct.post(url,json=dict(new_supervisor=dict(name="QR cut test",pc_name="Test PC",ulb="Test"),
+            period_start="2026-11-01",period_end="2026-11-10",lines=[
+            dict(date="2026-11-01",amounts={"Xerox":"30"},details={"category_qr":{"Xerox":"5"}}),
+            dict(date="2026-11-02",amounts={"Auto":"100"})])))["id"]
+        get = lambda: self.ok(self.acct.get(f"{url}/{sid}"))
+        self.assertEqual(get()["settlement"]["payable"],"125")
+        line = next(x["id"] for x in get()["lines"] if x["date"]=="2026-11-01")
+        for body in [dict(reason="Duplicate receipt"),dict(action="cut")]:
+            self.ok(self.acct.post(f"/api/review/expense-line/{line}/faulty",json=body))
+            self.assertEqual(get()["settlement"]["payable"],"100")
+        self.assertEqual(get()["settlement"]["qr_lines"],"5")
+
+    def test_local_expense_checks(self):
+        from database import DATA
+        flag = DATA / ".single-checker-test"
+        sid = self._sheet("Local checks")
+        url = f"/api/review/expense/{sid}"
+        self.ok(self.acct.post(f"/api/supervisor-expenses/{sid}/action",json=dict(action="Submit")))
+        self.ok(self.sig.post(url+"/step",json=dict(stage="First check")))
+        self.assertFalse(self.ok(self.sig.get(url))["can"]["check"])
+        flag.touch()
+        self.addCleanup(flag.unlink)
+        self.assertTrue(self.ok(self.sig.get(url))["can"]["check"])
+        self.ok(self.sig.post(url+"/step",json=dict(stage="Second check")))
+        self.assertEqual(self.ok(self.sig.get(url))["stage"],"Coordinator review")
+
+    def test_receipt_routing(self):
+        from unittest.mock import patch
+        url = "/api/supervisor-expenses"
+        sup = self.ok(self.acct.post(url+"/resolve",json=dict(fs_name="Auto check",pc_name="Test PC",ulb="Receipt test")))["supervisor"]
+        def send(text, client=self.acct, owner=sup):
+            with patch("supervisor_bills._ocr",return_value=text):
+                return client.post(url+"/bills",data=dict(supervisor=owner,auto="true"),files={"file":("test.png",text.encode(),"image/png")})
+        clear = "Xerox\r\nDate 05-11-2025\r\nTotal INR 30\r\n"
+        self.assertEqual(send(clear,self.field).status_code,400)
+        self.assertEqual(self.ok(send(clear))["added"]["end"],"2025-11-10")
+        self.assertTrue(self.ok(send(clear))["duplicate"])
+        for text in [clear+" ",clear+"\nTotal INR 40",clear+"\nUPI",clear.replace("Total","Estimate"),"unreadable"]:
+            self.assertNotIn("added",self.ok(send(text)))
+        sid=self._sheet("Already checking","2025-10-01","2025-10-10")
+        owner=self.ok(self.acct.get(f"{url}/{sid}"))["supervisor"]
+        self.ok(self.acct.post(f"{url}/{sid}/action",json=dict(action="Submit")))
+        self.assertNotIn("added",self.ok(send(clear.replace("11-2025","10-2025"),owner=owner)))
 
     def test_qr_register(self):
         url = "/api/supervisor-expenses"

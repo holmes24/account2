@@ -357,10 +357,10 @@ def build_router(user):
             return {"items": sb.listing(db, u, supervisor, status)}
 
     @r.post("/supervisor-expenses/bills")
-    async def fs_bill_upload(supervisor: int = Form(...), file: UploadFile = File(...), u=Depends(user)):
+    async def fs_bill_upload(supervisor: int = Form(...), auto: bool = Form(False), file: UploadFile = File(...), u=Depends(user)):
         raw = await file.read(sb.MAX_BYTES + 1)
         with transaction() as db:
-            return sb.upload(db, u, supervisor, file.filename, raw)
+            return sb.upload(db, u, supervisor, file.filename, raw, auto=auto)
 
     @r.get("/supervisor-expenses/bills/drafts")
     def fs_bill_drafts(supervisor: int, u=Depends(user)):
@@ -488,7 +488,7 @@ def build_router(user):
     def fs_pay_import(p: dict, u=Depends(user)):
         commit = bool(p.get("commit"))
         with (transaction() if commit else connect()) as db:
-            return sp.import_preview(db, u, p.get("document"), p.get("paid_on") or "", p.get("paid_from") or "", commit)
+            return sp.import_preview(db, u, p.get("document"), p.get("paid_on") or "", p.get("paid_from") or "", commit, p.get("signed_sheet"))
 
     @r.get("/supervisor-payments/bank-sheet")
     def fs_period_sheet(start: str, end: str, paid_from: str = "", remark: str = "", rows: str = "unpaid", u=Depends(user)):

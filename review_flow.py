@@ -5,7 +5,7 @@ The office process (charan's "Process New implements" sheet, Dec 2026):
     Sent for checking -> First check -> Second check -> Coordinator review -> Signatory approval -> Accounts pays
 
 * First and second check are done by Accounts (a Signatory may also do them). The second check must be a
-  different person from the first, unless a Signatory does it.
+  different person from the first, except in local expense testing or when a Signatory checks wages.
 * Coordinator review is done by the sheet's coordinator with their own login, or recorded by Accounts on
   the coordinator's behalf with what the coordinator said (many coordinators have no login yet).
   A sheet with no coordinator skips this stage.
@@ -26,7 +26,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from database import clean, day, fmt, insert, now, one, require, rows
+from database import DATA, clean, day, fmt, insert, now, one, require, rows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_step(id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id INTEGER NOT NULL, stage TEXT NOT NULL,
@@ -44,6 +44,16 @@ CREATE INDEX IF NOT EXISTS ix_review_holiday ON review_holiday(day);
 """
 
 WAGE, EXPENSE = "wage_comparison", "fs_expense_sheet"
+
+
+def single_checker_test(entity):
+    return entity == EXPENSE and (DATA / ".single-checker-test").is_file()
+
+
+def separate_checker(entity, u):
+    return not single_checker_test(entity) and (entity == EXPENSE or u["role"] != "Signatory")
+
+
 ENTITIES = {WAGE, EXPENSE}
 CHECKS = ["First check", "Second check"]
 COORD = "Coordinator review"
@@ -273,7 +283,7 @@ def record(db, u, entity, eid, p):
     on_behalf = ""
     if stage in CHECKS:
         require(u["role"] in FINANCE, "An Accounts or Signatory login is needed for checking.")
-        if stage == "Second check" and u["role"] != "Signatory":
+        if stage == "Second check" and separate_checker(entity, u):
             first = next((s for s in steps(db, entity, eid) if s["stage"] == "First check"), None)
             require(not first or first["person"] != u["id"], "The second check must be done by someone other than the first checker.")
     else:
@@ -389,11 +399,11 @@ def state(db, u, entity, eid):
     if at:
         prior = [s["at"] for s in done]
         since = max(prior) if prior else info["submitted_at"]
-    can = dict(check=u["role"] in FINANCE and at in CHECKS,
+    can = dict(single_checker_test=single_checker_test(entity), check=u["role"] in FINANCE and at in CHECKS,
                coordinator=at == COORD and (u["role"] in FINANCE or (u["role"] == "PCS" and info["coordinator"] == u["id"])),
                approve=u["role"] == "Signatory" and at == SIGN,
                remark=u["role"] in FINANCE or u["role"] == "PCS")
-    if at == "Second check" and u["role"] == "Accounts":
+    if at == "Second check" and separate_checker(entity, u):
         first = by_stage.get("First check")
         if first and first["person"] == u["id"]:
             can["check"] = False
@@ -434,7 +444,7 @@ def waiting(db, u):
         t = _late(db, info, at, since)
         mine = (u["role"] in FINANCE and at in CHECKS) or (at == COORD and (u["role"] in FINANCE or info["coordinator"] == u["id"])) \
             or (at == SIGN and u["role"] == "Signatory")
-        if at == "Second check" and u["role"] == "Accounts" and any(s["stage"] == "First check" and s["person"] == u["id"] for s in done):
+        if at == "Second check" and separate_checker(entity, u) and any(s["stage"] == "First check" and s["person"] == u["id"] for s in done):
             mine = False
         out.append(dict(entity=entity, id=eid, title=info["title"], who=info["who"], kind=info["kind"], period_from=info["period_from"],
                         period_to=info["period_to"], stage=at, by=_who_acts(at), coordinator_name=info["coordinator_name"], mine=mine,
@@ -701,7 +711,14 @@ def set_faulty_bill(db, u, line_id, p):
         require(d.get("bill_faulty"), "Mark the bill faulty first, with what is wrong.")
         import supervisor_settlement as ss
         amounts = json.loads(x["amounts"]) if isinstance(x.get("amounts"), str) else (x.get("amounts") or {})
-        d["cuts"] = {k: v for k, v in amounts.items() if Decimal(str(v or 0)) > 0}
+        # The QR credit already reduces reimbursement. Keep the payment and cut only the unpaid portion.
+        import supervisor_expenses as se
+        d["cuts"] = {}
+        if not se.company_paid(x["payment_mode"]):
+            for category, value in amounts.items():
+                unpaid = Decimal(str(value or 0)) - Decimal(d.get("category_qr", {}).get(category, "0"))
+                if unpaid > 0:
+                    d["cuts"][category] = fmt(unpaid)
         d["cut_reason"] = "Faulty bill, not paid: " + d["bill_faulty"].get("reason", "")
         db.execute("UPDATE fs_expense_line SET details=? WHERE id=?", (json.dumps(d), x["id"]))
         ss._bump_history(db, u, x["sheet"], "Faulty bill not paid", f"{label}: cut ₹{fmt(sum((Decimal(str(v)) for v in d['cuts'].values()), Decimal(0)))} ({d['bill_faulty'].get('reason', '')})")

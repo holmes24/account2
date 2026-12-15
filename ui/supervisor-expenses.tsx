@@ -220,7 +220,7 @@ function MergeOrDelete({s,id,changed,close,open}:any){
    <L label={`Move all ${s.lines.length} line${s.lines.length===1?'':'s'} of this sheet into`}><select value={into} onChange={e=>I(e.target.value)}>{s.others.map((o:any)=><option key={o.id} value={o.id}>{s.name}'s sheet for {ddmmyyyy(o.period_start)} to {ddmmyyyy(o.period_end)}</option>)}</select></L>
    <Busy cls="soft" label="Merge sheets" run={async()=>{E('');if(!window.confirm(`Move all lines of this sheet (${ddmmyyyy(s.period_start)} to ${ddmmyyyy(s.period_end)}, ${inr(s.total)}) into the sheet for ${ddmmyyyy(target.period_start)} to ${ddmmyyyy(target.period_end)}? This sheet is then removed; the move is kept in the other sheet's history.`))return;
     try{const r=await api(`supervisor-expenses/${id}/merge`,{into:Number(into),version:s.version,into_version:target.version});changed();open(r.id)}catch(x:any){E(x.message)}}}/>
-  </div>:<p className="muted small">{s.name} has no other sheet to merge with.</p>}
+  </div>:s.renamed_pairs?.length?<p className="muted small">Use the merge button at the top of this sheet.</p>:<p className="muted small">{s.name} has no other sheet to merge with.</p>}
   <ErrorText e={err}/>
   <div className="row gap mt"><Busy cls="textbtn danger" label="Delete this sheet" run={async()=>{const reason=window.prompt('Delete this sheet and all its lines? Type the reason (for example "test entry"). It is kept in the audit log.');if(!reason)return;await api(`supervisor-expenses/${id}/delete`,{reason});changed();close()}}/><span className="muted small">For a test or duplicate sheet. Uploaded supervisor sheets are kept.</span></div>
  </div>;
@@ -305,6 +305,12 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
      <button className="soft" onClick={startEdit}><Pencil size={14}/>Edit sheet details</button>
      <a className="soft" href={`/api/supervisor-expenses/${id}/xlsx`}><Download size={14}/>Download Excel</a><a className="soft" target="_blank" rel="noopener" href={`/api/supervisor-expenses/${id}/print`}><Printer size={14}/>Print sheet</a>
     </div>}
+    {canWrite&&s.renamed_pairs?.map((pair:any)=><Note key={pair.source+'-'+pair.target} kind="warn">
+     <b>Two drafts for {s.name} in this period.</b> The sheet for {pair.source_code} still belongs to {pair.original}. Check both drafts for duplicate bills before merging.
+     <Busy cls="soft small" label={`Merge ${pair.source_code} into ${pair.target_code}`}
+      confirm={`Confirm these expenses belong to ${s.name} (${pair.target_code}). Move all saved bills and deductions from ${pair.original} (${pair.source_code}) and remove the empty draft? Both supervisor profiles will remain.`}
+      run={async()=>{const r=await api(`supervisor-expenses/${pair.source}/merge`,{into:pair.target,version:pair.version,into_version:pair.into_version,confirm_move:pair});changed();if(Number(id)===r.id)load();else reopen(r.id)}}/>
+    </Note>)}
     {s.checks?.flagged>0&&<Note kind="warn">{s.checks.flagged} line{s.checks.flagged===1?' needs':'s need'} checking: see the “Check” column. Nothing is deducted until you enter it: press “Correct this sheet” and type the cut in the Less box under the amount.{s.checks.provisional?' Some rules are still waiting for Signatory approval in Rate master.':''}</Note>}
     {s.overlaps?.length>0&&<Note kind="warn"><b>{s.name} has another sheet for overlapping dates: {s.overlaps.map((o:any)=>`${ddmmyyyy(o.period_start)} to ${ddmmyyyy(o.period_end)}`).join(', ')}.</b> Merge them below so the same expenses are not paid twice.</Note>}
     {s.note&&<Note>{s.note}</Note>}
@@ -544,20 +550,53 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
 
 // ---------------- Bill photos sent by supervisors (WhatsApp photos, app screenshots) ----------------
 // The accountant uploads them; FieldLedger suggests date / category / amount where the print is readable.
-// Nothing reaches a sheet until the accountant checks a photo and presses "Add to sheet".
+export function FieldSubmissions(){
+ const [busy,setBusy]=useState(false), [results,setResults]=useState<string[]>([]);
+ const [sheet,setSheet]=useState(false);
+ async function send(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault();
+  const form=e.currentTarget, data=new FormData(form), messages:string[]=[];
+  setBusy(true);setResults([]);
+  try{
+   for(const file of data.getAll('file') as File[]){
+    const body=new FormData();
+    body.set('file',file);body.set('supervisor','0');body.set('auto','true');
+    if(sheet)for(const key of ['period_start','period_end'])body.set(key,String(data.get(key)));
+    try{
+     const r=await api('supervisor-expenses/'+(sheet?'uploads':'bills'),body);
+     const a=r.added;
+     messages.push(file.name+' — '+(sheet?'Sent to Accounts for comparison':r.duplicate?'Already received':a?inr(a.amount)+' '+a.category+' added to draft for '+ddmmyyyy(a.date):'Received for Accounts review'));
+    }catch(x:any){messages.push(file.name+' — '+x.message)}
+    setResults([...messages]);
+   }
+   form.reset();
+  }finally{setBusy(false)}
+ }
+ return <Section title="My expenses" sub="Upload daily receipts or send the final Excel sheet for your expense period.">
+  <form className="pad" onSubmit={send}>
+   <div className="row gap"><label>Upload <select disabled={busy} value={sheet?'sheet':'bill'} onChange={e=>setSheet(e.target.value==='sheet')}><option value="bill">Bill photos</option><option value="sheet">Final expense sheet</option></select></label>
+   {sheet&&<><label>From <input required type="date" name="period_start"/></label><label>To <input required type="date" name="period_end"/></label></>}
+   <input key={String(sheet)} aria-label="Expense files" type="file" required name="file" multiple={!sheet} accept={sheet?'.xlsx':'image/jpeg,image/png,image/webp,.pdf'}/>
+   <button disabled={busy} className="primary">{busy?'Uploading…':'Submit expenses'}</button></div>
+   <div role="status">{results.map((x,i)=><p key={i}>{x}</p>)}</div>
+  </form>
+ </Section>
+}
 function BillUpload({opts,close,saved,current}:any){
+ const [auto,setAuto]=useState(true);
  const pre=(opts.supervisors||[]).find((x:any)=>x.id===current);
  const [who,Who]=useState<any>({name:pre?.name||'',phone:'',ulb:pre?.ulb||'',pc_name:pre?.pc_name||''});
  const [files,F]=useState<File[]>([]),[err,E]=useState(''),[done,D]=useState(0),[busy,B]=useState(false);
  const go=async()=>{E('');if(!who.name.trim()){E("Type the field supervisor's name (or pick a supervisor in the list beside “Upload bill photos” first).");return}if(!files.length){E('Choose the bill photos.');return}
   B(true);let sup='';try{sup=String((await resolveWho(who)).supervisor)}catch(x:any){E(x.message);B(false);return}
-  let n=0,dup=0;const dups:string[]=[];for(const f of files){const fd=new FormData();fd.append('supervisor',sup);fd.append('file',f);
-   try{const r=await api('supervisor-expenses/bills',fd);if(r.duplicate){dup++;dups.push(r.where||f.name)}}catch(x:any){E(`${f.name}: ${x.message}`)}n++;D(n)}
-  B(false);saved(Number(sup),dup,dups)};
- return <Modal title="Upload bill photos" sub="Photos of tickets, receipts and app screenshots sent by one supervisor. Each photo is read for a date and amount; you check every one before it goes on the sheet." onClose={close} wide>
+  let n=0,dup=0,added=0;const dups:string[]=[],failures:string[]=[];for(const f of files){const fd=new FormData();fd.append('supervisor',sup);fd.append('auto',String(auto));fd.append('file',f);
+   try{const r=await api('supervisor-expenses/bills',fd);if(r.added)added++;if(r.duplicate){dup++;dups.push(r.where||f.name)}}catch(x:any){failures.push(`${f.name}: ${x.message}`)}n++;D(n)}
+  B(false);saved(Number(sup),dup,dups,added,n-dup-added-failures.length,failures)};
+ return <Modal title="Upload bill photos" sub="Photos of tickets, receipts and app screenshots sent by one supervisor. Check the supervisor before uploading. Only draft sheets can receive new entries." onClose={close} wide>
   <div className="pad">
    <WhoFields opts={opts} who={who} set={Who} withContact={false}/>
-   <div className="fields six"><L label="Bill photos (you can choose many at once)" wide><input type="file" multiple accept="image/*,.pdf" onChange={e=>F(Array.from(e.target.files||[]))}/></L></div>
+   <div className="fields six"><label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Add clear receipts to the matching draft automatically</label>
+   <L label="Bill photos (you can choose many at once)" wide><input type="file" multiple accept="image/*,.pdf" onChange={e=>F(Array.from(e.target.files||[]))}/></L></div>
    {busy&&<Note>Reading photo {Math.min(done+1,files.length)} of {files.length}… each takes a few seconds.</Note>}
    <ErrorText e={err}/>
   </div>
@@ -609,7 +648,7 @@ export function BillPhotos({opts,canWrite,changed,open}:any){
  const [drafts,setDrafts]=useState<any>({});
  useEffect(()=>{sups.forEach(s=>{if(!drafts[s])api(`supervisor-expenses/bills/drafts?supervisor=${s}`).then(r=>setDrafts((d:any)=>({...d,[s]:r.items}))).catch(()=>{})})},[list]);
  const refresh=async()=>{setDrafts({});await Promise.all([load(),loadAw()]);changed&&changed()};
- return <Section title="Bill photos from supervisors" sub="Upload the photos a supervisor sends on WhatsApp (tickets, receipts, app screenshots). FieldLedger reads printed bills and suggests the date and amount; handwritten slips you type in. Nothing is added to a sheet until you press “Add to sheet”."
+ return <Section title="Bill photos from supervisors" sub="Upload the photos a supervisor sends on WhatsApp (tickets, receipts, app screenshots). Clear receipts can go directly to drafts. Review uncertain amounts, dates, QR payments and PDFs here."
   actions={<>{canWrite&&<button className="primary" onClick={()=>Up(true)}><Upload size={15}/>Upload bill photos</button>}<select value={sup} onChange={e=>Sup(Number(e.target.value))} aria-label="Supervisor"><option value={0}>All supervisors</option>{opts.supervisors.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></>}>
   <ErrorText e={err}/>{note&&<Note>{note}</Note>}
   {awaited.length>0&&<details className="billdone" open><summary><b>Bills still awaited ({awaited.length})</b> · expenses entered or paid before their bill came</summary>
@@ -623,6 +662,6 @@ export function BillPhotos({opts,canWrite,changed,open}:any){
    <DataTable search={false} rows={done} cols={[{key:'sup_name',label:'Supervisor'},{key:'name',label:'Photo',render:(r:any)=><a href={`/api/supervisor-expenses/bills/${r.id}/file`} target="_blank" rel="noopener">{r.name}</a>},
     {key:'status',label:'What happened',render:(r:any)=>r.status==='Added'?<span>Added to sheet {ddmmyyyy(r.period_start)} – {ddmmyyyy(r.period_end)}</span>:<span>Not added: {r.note}{canWrite&&<button className="textbtn small" onClick={async()=>{await api(`supervisor-expenses/bills/${r.id}/reopen`,{});refresh()}}>Check again</button>}</span>},
     {key:'done_at',label:'When',render:(r:any)=>stamp(r.done_at)}]}/></details>}
-  {up&&<BillUpload opts={opts} current={sup} close={()=>Up(false)} saved={(s:number,dup:number,dups:string[]=[])=>{Up(false);Sup(s);N(dup?`${dup===1?'This photo was':dup+' photos were'} not uploaded again, because FieldLedger already has ${dup===1?'it':'them'}. `+dups.join(' '):'');refresh()}}/>}
+  {up&&<BillUpload opts={opts} current={sup} close={()=>Up(false)} saved={(s:number,dup:number,dups:string[]=[],added:number,pending:number,failures:string[])=>{Up(false);Sup(s);N(`${added} added to drafts · ${pending} to check. `+failures.join(' ')+(dup?`${dup===1?'This photo was':dup+' photos were'} not uploaded again, because FieldLedger already has ${dup===1?'it':'them'}. `+dups.join(' '):''));refresh()}}/>}
  </Section>;
 }

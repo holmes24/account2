@@ -1,7 +1,7 @@
 import {NoticeBell,ReviewDesk,ReviewTimeline,Holidays,SheetSummary,EntryBooks,BackdatedPlates} from './review-flow';
 import {ExpenseAudit} from './expense-audit';
 import {QrPayments} from './qr-payments';
-import {SupervisorExpenses} from './supervisor-expenses';
+import {FieldSubmissions,SupervisorExpenses} from './supervisor-expenses';
 import {PaySupervisors} from './supervisor-pay';
 import {PeriodWages} from './period';
 import React,{useState,useEffect} from 'react';
@@ -107,7 +107,7 @@ function App(){
  const register=ledgers.some(([n])=>n===page);
  function paymentTable(ps){return ps.length?<div className="tablewrap"><table><thead><tr>{['Reference','Type','Employee','Date','Amount','Available','Settlement due'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{ps.map(p=><tr key={p.id}><td>{p.ref}</td><td>{p.type}</td><td>{names.get(p.person) as any}</td><td>{shortDate(p.date)}</td><td>{money(p.amount)}</td><td>{p.type==='Employee paid'?'—':money(p.unallocated)}</td><td>{p.due&&p.due<today&&Number(p.unallocated)>0?badge('Overdue'):shortDate(p.due)}</td></tr>)}</tbody></table></div>:<Empty title="No other payments recorded" sub="Wage and supervisor payments are listed above. Use “Record payment” for an advance, a QR payment or another company payment."/>}
  function body(){
- if(page==='Overview')return <Dashboard/>;
+ if(page==='Overview')return <>{user?.role==='FS'&&<FieldSubmissions/>}<Dashboard/></>;
  if(page==='Checking'){const ok=finance||['PCS','Auditor'].includes(user?.role);const t=['Waiting','Review timeline','Holidays and leave'].includes(tab)?tab:'Waiting';
   return <><div className="titleRow"><div>{eyebrow('Checking')}<h1>{label('Checking')}</h1><p>Each wage and expense sheet goes: sent for checking → first check → second check → coordinator review → Signatory approval → Accounts pays. Each stage should be done within 3 working days.</p></div></div>
   {!ok?<section className="panel pad"><p>Sign in with an Accounts, Signatory or coordinator login.</p></section>:<>{tabs(user?.role==='PCS'?['Waiting','Holidays and leave']:['Waiting','Review timeline','Holidays and leave'],t)}

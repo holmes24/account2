@@ -49,8 +49,8 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
  const pay=async()=>{
   const amt=amount.trim()||p.balance;
   const to=bankMode?p.bank?.name:(paidTo.trim()||s.name);
-  if(!window.confirm(`Record ${inr(amt)} paid to ${to} by ${mode} on ${ddmmyyyy(paidOn)}${paidFrom?' from '+paidFrom:''}?${Number(amt)<Number(p.balance)?` ${inr(Number(p.balance)-Number(amt))} will still be due.`:''}`))return;
-  await api('supervisor-payments',{paid_on:paidOn,paid_from:paidFrom,mode,paid_to:bankMode?'':paidTo,items:[{sheet:id,amount:amt}]});Am('');PT('');M('Payment recorded.');changed()};
+  if(!window.confirm(`Confirm you checked the signed final expense sheet. Record ${inr(amt)} paid to ${to} by ${mode} on ${ddmmyyyy(paidOn)}${paidFrom?' from '+paidFrom:''}?${Number(amt)<Number(p.balance)?` ${inr(Number(p.balance)-Number(amt))} will still be due.`:''}`))return;
+  await api('supervisor-payments',{signed_sheet:true,paid_on:paidOn,paid_from:paidFrom,mode,paid_to:bankMode?'':paidTo,items:[{sheet:id,amount:amt}]});Am('');PT('');M('Payment recorded.');changed()};
  return <div className="panel pad fs-paypanel">
   <div className="row gap" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}><h3 style={{margin:0}}>Approval and payment</h3>{settled?<span className={'pill '+(owes>0?'red':'good')}>{owes>0?`Nothing to pay · supervisor owes ${inr(String(owes))}`:'Nothing to pay'}</span>:<StatePill state={p.state}/>}</div>
   <Steps state={p.state} settled={settled}/>
@@ -188,7 +188,7 @@ function UploadPaid({done}:any){
    {preview.ready.length>0&&<DataTable search={false} rows={preview.ready} cols={[{key:'name',label:'Field supervisor'},{key:'period',label:'Expense period'},{key:'amount',label:'Amount paid',render:(r:any)=><>{inr(r.amount)}{r.part&&<small className="warn">Part payment · {inr(Number(r.balance)-Number(r.amount))} still due</small>}</>},{key:'paid_on',label:'Paid on',date:true},{key:'paid_from',label:'Paid from'}]}/>}
    {preview.skipped.length>0&&<details><summary>Skipped rows ({preview.skipped.length})</summary><DataTable search={false} rows={preview.skipped} cols={[{key:'name',label:'Field supervisor'},{key:'reason',label:'Why skipped'}]}/></details>}
    <div className="row gap"><button className="soft" onClick={()=>{P(null);D(null)}}>Cancel</button>
-    {preview.ready.length>0&&<Busy label={`Mark ${preview.ready.length} paid · ${inr(preview.total)}`} confirm={`Mark ${preview.ready.length} supervisor sheet(s) as paid from ${preview.file}?`} run={async()=>{const r=await api('supervisor-payments/import',{document:doc.id,paid_on:paidOn,paid_from:paidFrom,commit:true});P(null);D(null);done(`Marked ${r.count} supervisor sheet(s) paid from the uploaded sheet · ${inr(r.total)}.`)}}/>}</div>
+    {preview.ready.length>0&&<Busy label={`Mark ${preview.ready.length} paid · ${inr(preview.total)}`} confirm={`Confirm you checked every signed final expense sheet. Mark ${preview.ready.length} supervisor sheet(s) as paid from ${preview.file}?`} run={async()=>{const r=await api('supervisor-payments/import',{document:doc.id,paid_on:paidOn,paid_from:paidFrom,commit:true,signed_sheet:true});P(null);D(null);done(`Marked ${r.count} supervisor sheet(s) paid from the uploaded sheet · ${inr(r.total)}.`)}}/>}</div>
   </>}
  </Section>;
 }
