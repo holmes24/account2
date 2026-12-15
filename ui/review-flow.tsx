@@ -19,10 +19,14 @@ const late=(t:any)=>t&&t.late?<span className="pill red">Late: {t.working_days} 
 export function ReviewPanel({entity,id,user,changed}:any){
  const [d,err,load]=useLoad<any>(`review/${entity}/${id}`,[id]);
  const [note,N]=useState(''),[e,E]=useState('');
+ const [edits,edit]=useState<any>({}),[decision,decide]=useState('');
+ const [editing,showEditor]=useState(false);
  if(err)return <ErrorText e={err}/>;if(!d)return null;
  const at=d.stage;const coord=at==='Coordinator review';
  const own=user?.role==='PCS';
- const doStep=async()=>{E('');try{await api(`review/${entity}/${id}/step`,{stage:at,note,version:d.sheet.version});N('');await load();changed&&await changed()}catch(x:any){E(x.message)}};
+ const recheck=Object.keys(d.proposal||{}).length>0;
+ const change=(line:any,patch:any)=>edit({...edits,[line.id]:{...edits[line.id],...patch}});
+ const doStep=async()=>{E('');try{await api(`review/${entity}/${id}/step`,{stage:at,note,version:d.sheet.version,edits,decision});N('');edit({});decide('');showEditor(false);await load();changed&&await changed()}catch(x:any){E(x.message)}};
  return <div className="panel pad rv-panel">
   <div className="row spread"><h3 style={{margin:0}}>Checking</h3>{at&&late(d.timing)}</div>
   <ol className="rv-steps">{d.stages.map((s:any)=><li key={s.stage} className={s.done?'done':s.current?'now':''}>
@@ -30,6 +34,27 @@ export function ReviewPanel({entity,id,user,changed}:any){
    <small>{s.done?(s.stage==='Signatory approval'?`Approved ${when(s.at)}`:`${s.by}${s.on_behalf?' for '+s.on_behalf:''}${s.at?' · '+when(s.at):''}`):s.current?'Waiting':'Not yet'}</small>
    {s.done&&s.note&&s.stage!=='Signatory approval'&&<small className="muted">“{s.note}”</small>}</li>)}</ol>
   {at&&<p className="muted small" style={{margin:'6px 0'}}>{STAGE_HELP[at]} {at==='Signatory approval'&&d.open_remarks>0?`${d.open_remarks} remark(s) must be closed first.`:''}</p>}
+  {d.editable?.length>0&&<div className="wb-grid">
+   {recheck?<><Note>The PC proposed deductions. Both checks must review the amounts before final approval.</Note>
+    <L label="Deduction decision"><select value={decision} onChange={e=>decide(e.target.value)}>
+     <option value="">Choose deductions…</option><option value="pc">Use PC deductions</option>
+     <option value="accounts">Use original Accounts deductions</option><option value="custom">Keep or edit current deductions</option>
+    </select></L></>:<button className="soft" onClick={()=>showEditor(!editing)}>{editing?'Collapse edits':coord?'Propose deductions':'Edit expense lines'}</button>}
+   {(editing||recheck)&&<><p className="small">{coord?'Changing deductions returns the sheet to first and second check, then final approval.':'Edits are saved when you complete this check.'}</p>
+    <div style={{overflowX:'auto'}}><table><thead><tr><th>Date / description</th><th>Category</th><th>Claimed ₹</th>{recheck&&<><th>Original cut</th><th>PC cut</th></>}<th>Deduction ₹</th></tr></thead>
+    <tbody>{d.editable.map((line:any)=>{
+     const patch=edits[line.id]||{};
+     const proposal=d.proposal[line.id];
+     const fixed=proposal&&decision!=='custom';
+     const cuts=(fixed&&proposal[decision])||patch.cuts||line.cuts;
+     return Object.keys(line.amounts).map((category,i)=><tr key={line.id+category}>
+      <td>{i===0&&<>{ddmmyyyy(line.date)}{coord?line.description:<input aria-label="Description" value={patch.description??line.description} onChange={e=>change(line,{description:e.target.value})}/>}</>}</td>
+      <td>{category}</td><td>{coord?line.amounts[category]:<input aria-label={category+' claimed'} type="number" min="0" step="0.01" value={(patch.amounts||line.amounts)[category]} onChange={e=>change(line,{amounts:{...line.amounts,...patch.amounts,[category]:e.target.value}})}/>}</td>
+      {recheck&&<><td>{proposal?proposal.accounts[category]||0:'—'}</td><td>{proposal?proposal.pc[category]||0:'—'}</td></>}
+      <td><input aria-label={category+' deduction'} type="number" min="0" step="0.01" disabled={!!fixed} value={cuts[category]??''} placeholder="0" onChange={e=>change(line,{cuts:{...cuts,[category]:e.target.value}})}/></td>
+     </tr>)
+    })}</tbody></table></div></>}
+  </div>}
   {d.can.check&&<div className="row gap wrap"><button className="primary" onClick={doStep}><Check size={14}/>Mark {at.toLowerCase()} done</button>
    <span className="muted small">To note what you checked, add a remark of the kind “{d.kinds[0]}” below before pressing this.</span></div>}
   {d.can.coordinator&&<><div className="row gap wrap">
@@ -213,7 +238,7 @@ export function EntryBooks({user}:any){
  const today=new Date().toISOString().slice(0,10);
  return <Section title="Entry books" sub="Record each entry book when it is given to field staff and when it comes back with the weekly data. Books still out, and book numbers never recorded, are listed so a missing book can be named."
   actions={<>{fin&&<button className="primary" onClick={()=>F({ulb,staff:'',book_no:'',serial_from:'',serial_to:'',issued_on:today,note:''})}><Plus size={14}/>Book given out</button>}<Reload load={load}/></>}>
-  <div className="fields six"><L label="ULB"><select value={ulb} onChange={x=>U(x.target.value)}><option value="">All ULBs</option>{(d?.ulbs||[]).map((u:string)=><option key={u}>{u}</option>)}</select></L>
+  <div className="fields six"><L label="ULB"><input list="review-flow-ulbs" placeholder="Type or select a ULB" value={ulb} onChange={x=>U(x.target.value)}/><datalist id="review-flow-ulbs">{(d?.ulbs||[]).map((name:string)=><option key={name} value={name}/>)}</datalist><select value={ulb} onChange={x=>U(x.target.value)}><option value="">All ULBs</option>{(d?.ulbs||[]).map((u:string)=><option key={u}>{u}</option>)}</select></L>
    <L label="Show"><select value={status} onChange={x=>St(x.target.value)}><option value="">All books</option><option value="Given out">Not received yet</option><option>Received</option><option>Missing</option></select></L></div>
   {f&&<div className="fields six panel pad"><L label="ULB"><input value={f.ulb} onChange={x=>F({...f,ulb:x.target.value})}/></L><L label="Field staff"><input value={f.staff} onChange={x=>F({...f,staff:x.target.value})}/></L>
    <L label="Book no."><input value={f.book_no} onChange={x=>F({...f,book_no:x.target.value})}/></L><L label="Serial from"><input value={f.serial_from} onChange={x=>F({...f,serial_from:x.target.value})}/></L>

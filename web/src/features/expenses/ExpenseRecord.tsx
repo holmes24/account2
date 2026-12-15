@@ -138,6 +138,7 @@ export default function ExpenseRecord() {
             {s.pay.payments.map((p, i) => <p key={i}>{date(p.paid_on)} · {inr(p.amount)} · {p.utr}{p.reversed ? ' (cancelled)' : ''}</p>)}
           </Panel>
         )}
+        {raw === 'Submitted' && <p className="muted small"><a href={classic('Expenses')}>Open Expenses in Classic for checker edits and coordinator review</a></p>}
         {raw === 'Draft' && <p className="muted small">To add bills, edit lines or adjust advances, <a href={classic('Expenses')}>open this sheet in the classic view</a>.</p>}
       </RecordLayout>
       {act && (

@@ -1,3 +1,5 @@
+import {wageWeek} from './periods';
+import {UlbPicker} from './scanify';
 import {scanifyTeam} from './scanify-team';
 import {ReviewPanel,useStage} from './review-flow';
 import React,{useEffect,useRef,useState} from 'react';
@@ -32,13 +34,14 @@ export function WageComparisons({s,user,seed,clearSeed,openId,clearOpenId}:any){
 }
 
 function Editor({kind,s,seed,existing,done}:any){
+ const week=wageWeek();
  const init=existing?{ulb:existing.ulb,app_id:existing.app_id||'',period_from:existing.period_from,period_to:existing.period_to,wage_type:existing.wage_type,snapshot:existing.snapshot||'',accounts_doc:existing.accounts_doc||'',field_doc:existing.field_doc||'',pcs:existing.pcs||'',note:existing.note||'',
   lines:existing.lines.map(l=>({label:l.label,role:l.role,basis:l.basis,qr_emp_id:l.qr_emp_id??'',actual_staff:l.actual_staff,book_ref:l.book_ref,field:Object.fromEntries(CATS.map(c=>[c,l['field_'+c]??''])),accounts:Object.fromEntries(CATS.map(c=>[c,existing.snapshot?'':(l['acct_'+c]??'')])),days:l.days||'',rate_source:l.rate_source,field_rate:l.field_rate||'',field_amount:l.field_amount||'',remarks:l.remarks,payees:l.payees.map(p=>({name:p.name,rate:p.rate,person:p.person||'',beneficiary:p.beneficiary||''}))}))}
-  :{ulb:seed?.ulb_name||'',app_id:seed?.app_id||'',period_from:seed?.from_date||'',period_to:seed?.to_date||'',wage_type:kind,snapshot:seed?.id||'',accounts_doc:'',field_doc:'',pcs:'',note:'',lines:[blankLine()]};
+  :{ulb:seed?.ulb_name||'',app_id:seed?.app_id||'',period_from:seed?.from_date||week[0],period_to:seed?.to_date||week[1],wage_type:kind,snapshot:seed?.id||'',accounts_doc:'',field_doc:'',pcs:'',note:'',lines:[blankLine()]};
  const [f,F]=useState<any>(init),[preview,P]=useState<any>(null),[err,E]=useState('');
  const [snaps]=useLoad<any[]>(f.app_id?'scanify/snapshots?kind='+'property_counts'+'&app_id='+f.app_id:null,[f.app_id,f.wage_type]);
  const [snap]=useLoad<any>(f.snapshot?'scanify/snapshots/'+f.snapshot:null,[f.snapshot]);
- const [ulbs]=useLoad<any[]>('scanify/ulbs?relevant=',[]);
+
  const people=(s.people||[]).filter(p=>!['Accounts','Signatory','Auditor'].includes(p.role));
  const filePicker=useRef<HTMLInputElement>(null);
  const [uploads,setUploads]=useState<any[]>([]);
@@ -80,7 +83,7 @@ function Editor({kind,s,seed,existing,done}:any){
  return <div className="wb-grid"><Section title={existing?`Edit draft WC-${String(existing.id).padStart(5,'0')}`:isFE?'New FE wage sheet':'New regular wage sheet'} sub={isFE?'Choose Property counts and enter rates for FE workers.':'Download the Scanify sheet first. Attach the supervisor sheet, compare counts, then enter rates.'}
   actions={<button className="soft" onClick={()=>done(existing?.id)}><ArrowLeft size={15}/>Back</button>}>
   <div className="fields four">
-   <L label="Scanify ULB (for snapshots)"><select value={f.app_id} onChange={e=>{const u=(ulbs||[]).find(x=>x.app_id===e.target.value);F({...f,app_id:e.target.value,ulb:u?.local_ulb||u?.name||'',snapshot:''})}}><option value="">Select ULB…</option>{(ulbs||[]).map(u=><option key={u.app_id} value={u.app_id}>{u.relevant?'★ ':''}{u.name} · {u.app_id}</option>)}</select></L>
+   <L label="Scanify ULB (for snapshots)"><UlbPicker value={f.app_id} onChange={(v,u)=>F({...f,app_id:v,ulb:u?.local_ulb||u?.name||'',snapshot:''})}/></L>
    <L label="ULB name on the sheet"><input value={f.ulb} onChange={e=>F({...f,ulb:e.target.value})}/></L>
    <L label="Work period from"><input type="date" value={f.period_from} onChange={e=>F({...f,period_from:e.target.value})}/></L>
    <L label="Work period to"><input type="date" value={f.period_to} onChange={e=>F({...f,period_to:e.target.value})}/></L>
@@ -122,7 +125,7 @@ function Editor({kind,s,seed,existing,done}:any){
     {f.lines.length>1&&<button className="textbtn danger" onClick={()=>F({...f,lines:f.lines.filter((_,j)=>j!==i)})}><Trash2 size={13}/>Remove row</button>}</div>
   </div>)}
   <div className="row gap"><button className="soft" onClick={runPreview}>Calculate wages</button>
-   <Busy label={existing?'Save draft':'Save comparison'} run={async()=>{if(existing){await api('wage-comparisons/'+existing.id,{...body(),version:existing.version});done(existing.id)}else{const r=await api('wage-comparisons',body());done(r.id)}}}/></div>
+   <Busy label={existing?.status==='Submitted'?'Save check edits':existing?'Save draft':'Save comparison'} run={async()=>{if(existing){await api('wage-comparisons/'+existing.id,{...body(),version:existing.version});done(existing.id)}else{const r=await api('wage-comparisons',body());done(r.id)}}}/></div>
   <ErrorText e={err}/>
  </Section>}
  {!countsFirst&&preview&&<ComparisonTable c={preview} live/>}
@@ -255,6 +258,7 @@ function Detail({id,user,back,edit,openId}:any){
   <Note>Approval of this sheet is not a payment. Record the actual transfer under Payments after it is made.</Note>
   <div className="row gap wrap">
    {(fin||pcs)&&['Draft','Submitted','Coordinator confirmed','Approved'].includes(c.status)&&<input className="grow" placeholder="Note or reason (required for confirm, return, reject and revise)" value={note} onChange={e=>N(e.target.value)} aria-label="Note"/>}
+   {rv?.can.check&&<button className="soft" onClick={()=>edit(c)}>Edit wages during {rv.stage.toLowerCase()}</button>}
    {fin&&c.status==='Draft'&&<><button className="soft" onClick={()=>edit(c)}>Edit draft</button><Busy label="Send for checking" run={act("Submit")}/></>}
    {sign&&rv?.stage==='Signatory approval'&&<Busy label="Approve (Signatory)" run={act('Approve')} disabled={rv.open_remarks>0}/>}
    {sign&&['Submitted','Coordinator confirmed'].includes(c.status)&&rv?.stage&&rv.stage!=='Signatory approval'&&<span className="muted small">Approval comes after the {rv.stage.toLowerCase()} (see Checking below).</span>}

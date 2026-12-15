@@ -243,6 +243,23 @@ def build_router(user):
     # ---------------- Field supervisor expenses (entered by hand) ----------------
     import supervisor_expenses as se
 
+    import supervisor_qr as qr
+
+    @r.get("/supervisor-expenses/qr")
+    def qr_list(u=Depends(user)):
+        with connect() as db:
+            return qr.entries(db, u)
+
+    @r.post("/supervisor-expenses/qr")
+    def qr_save(p: dict, u=Depends(user)):
+        with transaction() as db:
+            return qr.save(db, u, p)
+
+    @r.post("/supervisor-expenses/qr/{qid}/undo")
+    def qr_undo(qid: int, u=Depends(user)):
+        with transaction() as db:
+            return qr.undo(db, u, qid)
+
     @r.get("/supervisor-expenses/options")
     def fs_options(u=Depends(user)):
         with connect() as db:

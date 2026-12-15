@@ -10,7 +10,8 @@ import {Settlement,AdvancesSection} from './supervisor-settlement';
 
 /* Field supervisor expense sheets, entered by hand from the paper form. */
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
-const monthRange=()=>{const d=new Date();const y=d.getFullYear(),m=d.getMonth();const last=new Date(y,m+1,0).getDate();const mm=String(m+1).padStart(2,'0');return [`${y}-${mm}-01`,`${y}-${mm}-${last}`]};
+import {expensePeriod} from './periods';
+const monthRange=()=>expensePeriod(today());
 const blankLine=(date='')=>({key:Math.random(),date,description:'',amounts:{},payment_mode:'',note:''});
 const DEC=/^\d+(\.\d+)?$/;
 const lineTotal=(l:any)=>sum(Object.values(l.amounts||{}).filter(v=>DEC.test(String(v))) as string[]);
@@ -24,23 +25,29 @@ const bigAmounts=(lines:any[])=>lines.flatMap((l:any)=>Object.entries(l.amounts|
 const shortMode=(m:string)=>!m?'':/company/i.test(m)?'Paid by company QR':/^own/i.test(m)?'Paid by supervisor (QR/UPI)':m;
 
 /** The grid laid out like the paper form: one column per category, a row per dated item. */
-function LinesGrid({lines,set,categories,modes,period,suggest}:any){
- const [all,A]=useState(false);
- const used=categories.filter((c:string)=>lines.some((l:any)=>l.amounts?.[c]));
- // The standard columns, used or not (same as the Excel sheet), plus any other category a bill uses.
- const shown=all?categories:Array.from(new Set([...STD_CATS,...used])).filter((c:any)=>categories.includes(c));
+function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=false}:any){
+ const [query,search]=useState('');
+ const [filled,filter]=useState(readonly);
+ const [legacy,showLegacy]=useState(false);
+ const wrap=React.useRef<HTMLDivElement>(null);
+ const rows=Object.entries(heads||{}).map(([row,values]:any)=>({row:Number(row),key:values[0],label:values[1],hindi:values[2]}));
+ const groups:any={10:'Local travel',14:'Travelling',21:'Stay, water & logistics',32:'Labour',35:'Field supplies & auto',41:'Fooding',45:'Room & other expenses',61:'Additional expense heads'};
+ for(const c of categories){
+  if(!rows.some(r=>r.key===c)&&(legacy||query||lines.some(l=>l.amounts[c])))rows.push({row:61,key:c,label:c,hindi:''});
+ }
+ const visible=rows.filter(r=>(!filled||lines.some(l=>Number(l.amounts[r.key])))&&[r.key,r.label,r.hindi].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+ function add(){
+  set([...lines,blankLine(lines[lines.length-1]?.date||period?.[0]||'')]);
+  requestAnimationFrame(()=>{const el=wrap.current;if(el)el.scrollLeft=el.scrollWidth});
+ }
  const sug=(l:any,c:string)=>l.id&&suggest?.[l.id]?.[c];
  const setCut=(i:number,l:any,c:string,v:string)=>{const cuts={...(l.details?.cuts||{}),[c]:v};if(!v)delete cuts[c];upd(i,{details:{...l.details,cuts}})};
- const order=categories.filter((c:string)=>shown.includes(c));
+ const order=categories;
  const upd=(i:number,patch:any)=>set(lines.map((l:any,j:number)=>j===i?{...l,...patch}:l));
  const totals=Object.fromEntries(order.map((c:string)=>[c,sum(lines.map((l:any)=>DEC.test(l.amounts?.[c]||'')?l.amounts[c]:'0'))]));
- return <div>
-  <div className="row gap" style={{justifyContent:'space-between',margin:'6px 0'}}><b>Line items</b><span className="row gap"><label className="small"><input type="checkbox" checked={all} onChange={e=>A(e.target.checked)}/> Show all {categories.length} categories</label></span></div>
-  <div className="dt-wrap"><table className="dt fs-grid"><thead><tr><th>Date</th><th>Description</th>{order.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th><th className="num">Deduction</th><th>Who paid</th><th>Notes</th><th>Narration</th><th></th></tr></thead>
-  <tbody>{lines.map((l:any,i:number)=><tr key={l.id||l.key}>
-   <td data-label="Date"><input aria-label={'Date, line '+(i+1)} type="date" value={l.date} min={period?.[0]} max={period?.[1]} onChange={e=>upd(i,{date:e.target.value})}/></td>
-   <td data-label="Description"><input aria-label={'Description, line '+(i+1)} value={l.description} onChange={e=>upd(i,{description:e.target.value})} placeholder="What was it for"/></td>
-   {order.map((c:string)=><td key={c} data-label={c}><input aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
+ const key=(l:any)=>l.id||l.key;
+ const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}</td>:(
+   <td key={l.id||l.key} className={Number(l.amounts[c])?"has-value":""}><input aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
     {(l.amounts?.[c]||l.details?.category_qr?.[c])&&!/company/i.test(l.payment_mode||'')&&<label className="fs-sub"><span>Company QR</span><input className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={l.details?.category_qr?.[c]||''} onChange={e=>upd(i,{details:{...l.details,category_qr:{...l.details?.category_qr,[c]:e.target.value.trim()}}})}/></label>}
     {KM_CATS.includes(c)&&(l.amounts?.[c]||(c==='Auto'&&l.details?.km&&!KM_CATS.some(k=>l.amounts?.[k])))&&<label className="fs-sub"><span>Km</span><input className={'num'+(!l.details?.km?' need':'')} inputMode="decimal" placeholder="km" value={l.details?.km||''} onChange={e=>upd(i,{details:{...l.details,km:e.target.value.trim()}})}/></label>}
     {c==='Petrol'&&l.amounts?.Petrol&&<><label className="fs-sub"><span>Tracko km</span><input className="num" inputMode="decimal" placeholder="Tracko" title="Distance shown in Tracko for this trip" value={l.details?.tracko_km||''} onChange={e=>upd(i,{details:{...l.details,tracko_km:e.target.value.trim()}})}/></label>
@@ -48,19 +55,44 @@ function LinesGrid({lines,set,categories,modes,period,suggest}:any){
      {l.details?.pay_km&&<label className="fs-sub"><span>Who told</span><input placeholder="e.g. Nilesh sir, call 12/09" value={l.details?.km_note||''} onChange={e=>upd(i,{details:{...l.details,km_note:e.target.value}})}/></label>}</>}
     {QTY_CATS.includes(c)&&(l.amounts?.[c]||l.details?.qty)&&<label className="fs-sub"><span>Qty</span><input className="num" inputMode="decimal" placeholder="units" value={l.details?.qty||''} onChange={e=>upd(i,{details:{...l.details,qty:e.target.value.trim()}})}/></label>}
     {c==='Auto'&&l.amounts?.Auto&&<label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.separate_auto} onChange={e=>upd(i,{details:{...l.details,separate_auto:e.target.checked}})}/><span>Separate auto</span></label>}
-    {l.amounts?.[c]&&<label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>}</td>)}
-   <td className="num" data-label="Line total"><b>{inr(lineTotal(l))}</b></td>
-   <td className={'num fs-cutcell'+(cutTotal(l)>0?'':' fs-empty')} data-label="Deduction">{cutTotal(l)>0?<><b>− {inr(cutTotal(l))}</b><input value={l.details?.cut_reason||''} onChange={e=>upd(i,{details:{...l.details,cut_reason:e.target.value}})} placeholder="Why? e.g. 1.4 km by chart"/></>:''}</td>
-   <td data-label="Who paid"><input list="fs-modes" value={l.payment_mode} onChange={e=>upd(i,{payment_mode:e.target.value})} placeholder="Who paid? e.g. Company QR"/></td>
-   <td data-label="Notes"><input aria-label={'Notes, line '+(i+1)} value={l.note} onChange={e=>upd(i,{note:e.target.value})}/><label className="fs-sub fs-tick" title="Paid or entered now; the bill will come later"><input type="checkbox" checked={!!l.details?.bill_pending} onChange={e=>upd(i,{details:{...l.details,bill_pending:e.target.checked}})}/><span>Bill to come</span></label></td>
-   <td data-label="Narration"><input aria-label={'Narration, line '+(i+1)} value={l.details?.narration||''} onChange={e=>{const d={...l.details};if(e.target.value)d.narration=e.target.value;else delete d.narration;upd(i,{details:d})}} placeholder={l.amounts?.Petrol?'From – to, km, vehicle':'e.g. what, where, for whom'}/></td>
-   <td className="fs-remove"><button type="button" className="textbtn danger" title="Remove line" onClick={()=>set(lines.filter((_:any,j:number)=>j!==i))}><X size={14}/></button></td>
-  </tr>)}</tbody>
-  <tfoot><tr><td className="fs-empty"></td><td><b>Total</b></td>{order.map((c:string)=><td key={c} className="num" data-label={c}><b>{inr(totals[c])}</b></td>)}<td className="num" data-label="All lines"><b>{inr(sum(lines.map(lineTotal)))}</b></td><td className="num"><b>{sum(lines.map(cutTotal))>0?'− '+inr(sum(lines.map(cutTotal))):''}</b></td><td colSpan={4}></td></tr></tfoot></table></div>
+    {l.amounts?.[c]&&<label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>}</td>
+ );
+ return <div className="expense-matrix">
+  <div className="row gap wrap matrix-tools">
+   <strong>Expense lines</strong>
+   <input aria-label="Find expense head" placeholder="Find an expense head…" value={query} onChange={e=>search(e.target.value)}/>
+   <label><input type="checkbox" checked={filled} onChange={e=>filter(e.target.checked)}/> Filled only</label>
+   {!readonly&&<><label><input type="checkbox" checked={legacy} onChange={e=>showLegacy(e.target.checked)}/> Additional heads</label>
+    <button type="button" className="soft small" onClick={add}><Plus size={14}/>Add line</button></>}
+   <b>{inr(sum(lines.map(lineTotal)))}</b>
+  </div>
+  <div className="matrix-scroll" ref={wrap}>
+   <table aria-label="Expense sheet by date">
+    <thead><tr><th scope="row">Date <small>तारीख</small></th>
+     {lines.map((l,i)=><th key={key(l)}>{readonly?ddmmyyyy(l.date):<div className="row"><input type="date" aria-label={'Date, line '+(i+1)} value={l.date} min={period?.[0]} max={period?.[1]} onChange={e=>upd(i,{date:e.target.value})}/>
+      <button type="button" className="textbtn danger" aria-label={'Remove line '+(i+1)} onClick={()=>set(lines.filter((_,j)=>i!==j))}><X size={14}/></button></div>}</th>)}
+     <th>Total (₹)</th></tr>
+     <tr><th>Details of expenses <small>खर्चों का विवरण</small></th>{lines.map((l,i)=><th key={key(l)}>{readonly?l.description:<textarea rows={2} aria-label={'Description, line '+(i+1)} value={l.description} placeholder="Route or purpose" onChange={e=>upd(i,{description:e.target.value})}/>}</th>)}<th/></tr>
+    </thead>
+    <tbody>
+    {visible.map(({row,key:c,label,hindi},index)=><React.Fragment key={c}>
+     {!query&&!filled&&groups[row]&&visible[index-1]?.row!==row&&<tr className="matrix-group"><th>{groups[row]}</th><td colSpan={lines.length+1}/></tr>}
+     <tr><th scope="row">{label}<small lang="hi">{hindi}</small></th>{lines.map((l,i)=>renderAmount(l,i,c))}<td>{Number(totals[c])?inr(totals[c]):'—'}</td></tr>
+    </React.Fragment>)}
+    {!visible.length&&<tr><td colSpan={lines.length+2}>No matching expense heads</td></tr>}
+    <tr><th>Remarks <small>अन्य खर्चों के लिए टिप्पणी</small></th>{lines.map((l,i)=><td key={key(l)}>{readonly?l.note:<><input aria-label={'Notes, line '+(i+1)} value={l.note} onChange={e=>upd(i,{note:e.target.value})}/><label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.bill_pending} onChange={e=>upd(i,{details:{...l.details,bill_pending:e.target.checked}})}/>Bill to come</label></>}</td>)}<td/></tr>
+    <tr><th>Who paid</th>{lines.map((l,i)=><td key={key(l)}>{readonly?shortMode(l.payment_mode):<input aria-label={'Who paid, line '+(i+1)} list="fs-modes" value={l.payment_mode} onChange={e=>upd(i,{payment_mode:e.target.value})}/>}</td>)}<td/></tr>
+    {!readonly&&<tr><th>Narration</th>{lines.map((l,i)=><td key={key(l)}><input aria-label={'Narration, line '+(i+1)} value={l.details?.narration||''} onChange={e=>upd(i,{details:{...l.details,narration:e.target.value}})}/></td>)}<td/></tr>}
+    <tr><th>Deductions</th>{lines.map((l,i)=><td key={key(l)}>{cutTotal(l)>0&&<><b className="fs-red">− {inr(cutTotal(l))}</b>{!readonly&&<input placeholder="Reason" value={l.details.cut_reason||''} onChange={e=>upd(i,{details:{...l.details,cut_reason:e.target.value}})}/>}</>}</td>)}<td>{inr(sum(lines.map(cutTotal)))}</td></tr>
+    </tbody>
+    <tfoot><tr><th>Total submitted</th>{lines.map(l=><td key={key(l)}>{inr(lineTotal(l))}</td>)}<td>{inr(sum(lines.map(lineTotal)))}</td></tr></tfoot>
+   </table>
+  </div>
+  {!readonly&&<>
   {invalidAmounts(lines)&&<p role="alert" className="error">Enter amounts using digits and a decimal point, for example 35.50. Totals exclude entries marked invalid.</p>}
   <p className="muted small">Under each amount, <b>Less</b> is your deduction on it (the red cut on paper), for example 24 on an auto claim of 60. Petrol and Auto also get a <b>Km</b> box for the Tracko-field distance; room accessories get a <b>Qty</b> box. Where Rate master suggests a cut, it shows as a small number with a question mark: press it to use it. Only the deductions you enter reduce the payable.</p>
   <datalist id="fs-modes">{modes.map((m:string)=><option key={m} value={m}/>)}</datalist>
-  <button type="button" className="soft small mt" onClick={()=>set([...lines,blankLine(lines[lines.length-1]?.date||'')])}><Plus size={14}/>Add line</button>
+  </>}
  </div>;
 }
 
@@ -107,7 +139,7 @@ const dayMillis=86400000;
 function expenseCycle(opts, supervisor, ulb){
  const cycles=opts?.cycles||{};
  const range=cycles['sup:'+supervisor]||cycles['ulb:'+ulb]||cycles.accounts;
- if(!range)return null;
+ if(!range)return monthRange();
  const start=Date.parse(range[0]), end=Date.parse(range[1]), span=end-start+dayMillis;
  const offset=Math.floor((Date.parse(today())-start)/span)*span;
  return [start+offset,end+offset].map(ms=>new Date(ms).toISOString().slice(0,10));
@@ -147,14 +179,14 @@ function BillForm({opts,close,saved,preset}:any){
   <div className="pad">
    <WhoFields opts={opts} who={who} set={Who}/>
    <div className="fields six">
-    <L label="Expense period from"><input type="date" value={p.period_start} onChange={e=>P({...p,period_start:e.target.value})}/></L>
+    <L label="Expense period from"><input type="date" value={p.period_start} onChange={e=>P({...p,period_start:e.target.value,period_end:e.target.value?expensePeriod(e.target.value)[1]:p.period_end})}/></L>
     <L label="Expense period to"><input type="date" value={p.period_end} onChange={e=>P({...p,period_end:e.target.value})}/></L>
     <L label="Submitted on"><input type="date" value={p.submitted_on} onChange={e=>P({...p,submitted_on:e.target.value})}/></L>
     <L label="Bill reference (optional)"><input value={p.bill} onChange={e=>P({...p,bill:e.target.value})} placeholder="e.g. Bill 2, 15 Nov"/></L>
    </div>
    {existing?<Note kind="warn">This supervisor already has a sheet for this period. These lines will be added to it, and the change is kept in its history.</Note>:overlaps.length?<Note kind="warn"><b>{who.name} already has a sheet for {overlaps.map((o:any)=>`${ddmmyyyy(o.period_start)} to ${ddmmyyyy(o.period_end)}`).join(', ')}, which overlaps these dates.</b> Two sheets for the same days can lead to paying twice. What should happen to these lines?<div className="fs-choice">{overlaps.map((o:any)=><label key={o.id}><input type="radio" checked={into===String(o.id)} onChange={()=>Into(String(o.id))}/> Add them to the sheet for {ddmmyyyy(o.period_start)} to {ddmmyyyy(o.period_end)} (recommended)</label>)}<label><input type="radio" checked={into==='separate'} onChange={()=>Into('separate')}/> Keep a separate sheet for {ddmmyyyy(p.period_start)} to {ddmmyyyy(p.period_end)}</label></div></Note>:who.name.trim()&&<Note>A new sheet will be created for this period.</Note>}
    {bigAmounts(lines).length>0&&<Note kind="warn">Please check {bigAmounts(lines).length===1?'this large amount':'these large amounts'} against the bill: {bigAmounts(lines).join('; ')}. One extra zero is an easy slip (₹1,00,000 instead of ₹10,000).</Note>}
-   <LinesGrid lines={lines} set={setLines} categories={opts.categories} modes={opts.payment_modes} period={[p.period_start,p.period_end]}/>
+   <LinesGrid heads={opts.form_heads} lines={lines} set={setLines} categories={opts.categories} modes={opts.payment_modes} period={[p.period_start,p.period_end]}/>
    <ErrorText e={err}/>
   </div>
   <footer><button className="soft" onClick={close}>Cancel</button><button className="primary" disabled={busy||invalidAmounts(lines)} onClick={save}>{busy?'Saving…':existing||(overlaps.length&&into!=='separate')?'Add to existing sheet':'Save sheet'}</button></footer>
@@ -258,7 +290,7 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
      <L label="Reason for change"><input value={edit.h.reason} onChange={e=>Ed({...edit,h:{...edit.h,reason:e.target.value}})} placeholder="e.g. bill amount corrected"/></L>
     </div>
     <p className="muted small">Name, contact, ULB and PC here change this sheet only. To change the supervisor everywhere, use “PCs and field supervisors”.</p>
-    <LinesGrid lines={edit.lines} set={(l:any)=>Ed({...edit,lines:l})} categories={opts.categories} modes={opts.payment_modes} period={[edit.h.period_start,edit.h.period_end]} suggest={suggest}/>
+    <LinesGrid heads={opts.form_heads} lines={edit.lines} set={(l:any)=>Ed({...edit,lines:l})} categories={opts.categories} modes={opts.payment_modes} period={[edit.h.period_start,edit.h.period_end]} suggest={suggest}/>
     {Object.keys(suggest).length>0&&<button className="soft small" onClick={()=>Ed({...edit,lines:edit.lines.map((l:any)=>{const g=suggest[l.id];if(!g)return l;const cuts={...(l.details?.cuts||{})};Object.entries(g).forEach(([c,v]:any)=>{if(!cuts[c])cuts[c]=String(v)});return {...l,details:{...l.details,cuts,cut_reason:l.details?.cut_reason||'As per Rate master'}}})})}>Use all Rate master suggestions</button>}
     <ErrorText e={e2}/>
     <div className="row gap mt"><button className="primary" disabled={invalidAmounts(edit.lines)} onClick={saveEdit}>Save changes</button><button className="soft" onClick={()=>{Ed(null);E2('')}}>Cancel</button></div>
@@ -283,17 +315,18 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     <div className="auditFilter"><h3>Expense lines</h3><div role="group" aria-label="Filter expense lines">{[['all','All lines',reviewedLines.length],['flagged','Policy flags',exceptions.length],['bills_awaited','Missing bills',pendingBills.length]].map(([key,label,count])=><button key={key} className="soft" aria-pressed={lineFilter===key} onClick={()=>setLineFilter(key)}>{label} ({count})</button>)}</div></div>
     {lineFilter!=='all'&&!visibleLines.length&&<p role="status">No lines match this filter.</p>}
     {canWrite&&s.pay?.status==='Draft'&&lineFilter==='all'?<>
-     <LinesGrid lines={draftLines||s.lines} set={DraftLines} categories={opts.categories} modes={opts.payment_modes} period={[s.period_start,s.period_end]} suggest={suggest}/>
+     <LinesGrid heads={opts.form_heads} lines={draftLines||s.lines} set={DraftLines} categories={opts.categories} modes={opts.payment_modes} period={[s.period_start,s.period_end]} suggest={suggest}/>
      <ErrorText e={lineError}/><div className="row gap mt"><button className="primary" onClick={saveLines}>Save expense lines</button></div>
      {(s.lines||[]).length>0&&<details className="mt" open={(s.lines||[]).some((l:any)=>l.details?.bill_faulty||l.details?.narration)}><summary><b>Bill checks: mark a bill faulty or add a narration</b> <span className="muted small">(saved lines only: press Save expense lines first if you changed anything above; amounts are not changed here)</span></summary>
       <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Description</th><th className="num">Total</th><th>Bill check</th></tr></thead><tbody>
        {(s.lines||[]).map((l:any)=><tr key={l.id}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}</td><td className="num">{inr(l.total)}</td><td><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite} changed={async()=>{await load();changed()}}/></td></tr>)}
       </tbody></table></div></details>}
-    </>:<div className="dt-wrap fs-sheet"><table className="dt" aria-label="Expense lines"><thead><tr><th>Date</th><th>Description</th>{used.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th><th>Check</th></tr></thead>
+    </>:<><LinesGrid readonly heads={opts.form_heads} lines={visibleLines.map(x=>x.l)} categories={opts.categories}/>
+    <details open><summary>Line checks and supporting bills</summary><div className="dt-wrap fs-sheet"><table className="dt" aria-label="Expense lines"><thead><tr><th>Date</th><th>Description</th>{used.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th><th>Check</th></tr></thead>
      <tbody>{visibleLines.map(({l,real,flags})=>{const extra=[l.details?.km&&l.details.km+' km'+(l.details?.tracko_km?` (Tracko ${l.details.tracko_km} km${l.details?.pay_km?`, paid on ${l.details.pay_km} km`:''})`:''),l.details?.qty&&'qty '+l.details.qty,l.details?.separate_auto&&'separate auto'].filter(Boolean).join(' · ');
       return <tr key={l.id} className={real.length?'fs-flagged':''}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}<small>{[shortMode(l.payment_mode),extra,l.note].filter(Boolean).join(' · ')}</small><BillMark l={l} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/></td>{used.map((c:string)=><td key={c} className="num">{l.amounts[c]?inr(l.amounts[c]):''}{l.details?.cuts?.[c]&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}</td>)}<td className="num"><BillAmount line={l}/>{cutTotal(l)>0&&<small className="fs-red">− {inr(cutTotal(l))}{l.details?.cut_reason?' · '+l.details.cut_reason:''}</small>}</td>
       <td className="fs-check">{real.length?real.map((t:string,k:number)=><span key={k} className="fs-flag">⚠ {t}</span>):<span className="fs-ok">✓ OK</span>}{flags.includes(ADV)&&<small className="muted">Paid in cash, not QR</small>}</td></tr>})}</tbody>
-     <tfoot><tr><td></td><td><b>Sheet total</b></td>{used.map((c:string)=><td key={c} className="num"><b>{inr(s.category_totals[c])}</b></td>)}<td className="num"><b>{inr(s.total)}</b></td><td></td></tr></tfoot></table></div>}
+     <tfoot><tr><td></td><td><b>Sheet total</b></td>{used.map((c:string)=><td key={c} className="num"><b>{inr(s.category_totals[c])}</b></td>)}<td className="num"><b>{inr(s.total)}</b></td><td></td></tr></tfoot></table></div></details></>}
     <h3 className="mt">Category totals</h3>
     <div className="fs-cats">{used.map((c:string)=><div key={c} className={Number(s.category_totals[c])>0?'':'muted'}><span>{c}</span><b>{inr(s.category_totals[c])}</b></div>)}<div className="fs-grand"><span>Grand total</span><b>{inr(s.total)}</b></div></div>
     {canWrite&&s.pay?.status==='Draft'&&<MergeOrDelete s={s} id={id} changed={changed} close={close} open={reopen}/>}
@@ -320,7 +353,7 @@ function UploadForm({opts,preset,close,saved}:any){
   <div className="pad">
    <WhoFields opts={opts} who={who} set={Who} withContact={false}/>
    <div className="fields six">
-    <L label="Expense period from"><input type="date" value={p.period_start} onChange={e=>P({...p,period_start:e.target.value})}/></L>
+    <L label="Expense period from"><input type="date" value={p.period_start} onChange={e=>P({...p,period_start:e.target.value,period_end:e.target.value?expensePeriod(e.target.value)[1]:p.period_end})}/></L>
     <L label="Expense period to"><input type="date" value={p.period_end} onChange={e=>P({...p,period_end:e.target.value})}/></L>
     <L label="Excel file (.xlsx)" wide><input type="file" accept=".xlsx" onChange={e=>F(e.target.files?.[0]||null)}/></L>
    </div>
@@ -421,6 +454,11 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
  useEffect(()=>{if(opts)selectCycle('accounts',opts)},[!!opts]);
  const validPeriod=!!range[0]&&!!range[1]&&range[0]<=range[1];
  function shiftPeriod(direction){
+  if(expensePeriod(range[0]).join()===range.join()){
+   const adjacent=Date.parse(direction>0?range[1]:range[0])+direction*dayMillis;
+   editPeriod(expensePeriod(new Date(adjacent).toISOString().slice(0,10)));
+   return;
+  }
   const span=Date.parse(range[1])-Date.parse(range[0])+dayMillis;
   editPeriod(range.map(d=>new Date(Date.parse(d)+direction*span).toISOString().slice(0,10)));
  }
@@ -446,7 +484,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
   <Section title="Field supervisor expense sheets" sub="Type in the supervisors' paper forms here. Each supervisor has one sheet per expense period: a later bill for the same period is added to the same sheet."
    actions={<>{canWrite&&<><button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button><button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button></>}<button className="soft" onClick={()=>M({type:'sups'})}><UsersRound size={15}/>PCs and field supervisors</button></>}>
    <div className="row gap wrap">
-    <L label="ULB"><select aria-label="ULB" value={ulb} onChange={e=>{
+    <L label="ULB"><input list="fs-ulbs" placeholder="Type or select a ULB" value={ulb} onChange={e=>{setUlb(e.target.value);selectCycle(e.target.value?'ulb:'+e.target.value:'accounts',opts)}}/><select aria-label="ULB" value={ulb} onChange={e=>{
      const next=e.target.value;
      setUlb(next);
      selectCycle(next?'ulb:'+next:'accounts',opts);
@@ -534,7 +572,7 @@ function BillCard({b,opts,drafts,awaited,changed}:any){
  const fit=drafts.find((d:any)=>f.date&&d.period_start<=f.date&&f.date<=d.period_end);
  const target=f.into_sheet===''?(fit?String(fit.id):'new'):f.into_sheet;
  const late=target.startsWith('line:');
- const add=async()=>{E('');try{if(late)await api(`supervisor-expenses/bills/${b.id}/attach`,{line:Number(target.slice(5))});else await api(`supervisor-expenses/bills/${b.id}/add`,{...f,into_sheet:target==='new'?'':target});changed()}catch(x:any){E(x.message)}};
+ const add=async()=>{E('');try{if(late)await api(`supervisor-expenses/bills/${b.id}/attach`,{line:Number(target.slice(5))});else await api(`supervisor-expenses/bills/${b.id}/add`,{...f,standard_period:target==='new'&&!fit,into_sheet:target==='new'?'':target});changed()}catch(x:any){E(x.message)}};
  const src=`/api/supervisor-expenses/bills/${b.id}/file`;
  return <div className="billcard">
   <button className="billthumb" onClick={()=>Big(true)} title="Open the photo large">{/\.pdf$/i.test(b.name)?<span>PDF</span>:<img src={src} alt={b.name} loading="lazy"/>}</button>
@@ -547,7 +585,7 @@ function BillCard({b,opts,drafts,awaited,changed}:any){
     <L label="Amount (₹)"><input inputMode="decimal" value={f.amount} onChange={e=>F({...f,amount:e.target.value})} placeholder="0"/></L>
     <L label="What for (optional)"><input value={f.description} onChange={e=>F({...f,description:e.target.value})} placeholder="e.g. Sanpada to Panvel"/></L>
     <L label="Paid by (optional)"><select value={f.payment_mode} onChange={e=>F({...f,payment_mode:e.target.value})}><option value="">Supervisor (own money)</option>{opts.payment_modes.map((c:string)=><option key={c}>{c}</option>)}</select></L>
-    <L label="Add to sheet"><select value={target} onChange={e=>F({...f,into_sheet:e.target.value})}>{drafts.map((d:any)=><option key={d.id} value={d.id}>Draft {ddmmyyyy(d.period_start)} – {ddmmyyyy(d.period_end)}</option>)}<option value="new">New sheet for this date</option>
+    <L label="Add to sheet"><select value={target} onChange={e=>F({...f,into_sheet:e.target.value})}>{drafts.map((d:any)=><option key={d.id} value={d.id}>Draft {ddmmyyyy(d.period_start)} – {ddmmyyyy(d.period_end)}</option>)}<option value="new">New sheet for this expense period</option>
      {awaited.length>0&&<optgroup label="Bill for an expense already entered (waiting for its bill)">{awaited.map((a:any)=><option key={a.id} value={'line:'+a.id}>{ddmmyyyy(a.date)} · {a.description||a.categories} · {inr(a.total)} ({a.state})</option>)}</optgroup>}</select></L>
    </div>
    {late&&<Note>This photo is filed as the bill for that expense. Its amount and any approval or payment stay as they are; the fields above are not used.</Note>}

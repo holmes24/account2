@@ -14,10 +14,21 @@ function useJob(onDone:()=>void){
 
 export function JobBanner({job}:{job:any}){if(!job)return null;return <div className={'jobbar '+(job.status==='Failed'?'bad':'')}><div className="row spread"><b>{kinds[job.kind]} synchronization #{job.id}</b><Pill v={job.status}/></div><div className="progress"><i style={{width:(job.progress||0)+'%'}}/></div><small>{job.message}</small>{job.error&&<pre className="joberr">{job.error}</pre>}</div>}
 
-function UlbPicker({value,onChange,allowAll=false}:any){
- const [q,Q]=useState('');const [ulbs]=useLoad<any[]>('scanify/ulbs?search='+encodeURIComponent(q),[]);
- return <div className="ulbpick"><input placeholder="Search ULB name or AppId…" value={q} onChange={e=>Q(e.target.value)} aria-label="Search ULB"/>
- <select value={value||''} onChange={e=>onChange(e.target.value,(ulbs||[]).find(u=>u.app_id===e.target.value))} aria-label="ULB"><option value="">Select ULB…</option>{allowAll&&<option value="all">All ULBs</option>}{(ulbs||[]).map(u=><option key={u.app_id} value={u.app_id}>{u.relevant?'★ ':''}{u.name} · {u.app_id}{u.missing_since?' (no longer listed)':''}</option>)}</select></div>
+import {wageWeek} from './periods';
+export function UlbPicker({value,onChange,allowAll=false}:any){
+ const [q,Q]=useState('');
+ const [all]=useLoad<any[]>('scanify/ulbs',[]);
+ const list=React.useId();
+ const ulbs=(all||[]).filter(u=>[u.name,u.local_ulb,u.app_id].some(x=>String(x||'').toLowerCase().includes(q.trim().toLowerCase())));
+ function type(text:string){
+  Q(text);
+  const matches=(all||[]).filter(u=>[u.name,u.local_ulb,String(u.app_id),u.name+' · '+u.app_id].some(x=>x&&x.toLowerCase()===text.trim().toLowerCase()));
+  const match=matches.length===1?matches[0]:null;
+  onChange(match?String(match.app_id):'',match);
+ }
+ return <div className="ulbpick"><input placeholder="Search ULB name or AppId…" list={list} value={q} onChange={e=>type(e.target.value)} aria-label="Search ULB"/>
+ <datalist id={list}>{ulbs.map(u=><option key={u.app_id} value={u.name+' · '+u.app_id}/>)}</datalist>
+ <select value={value||''} onChange={e=>{Q('');onChange(e.target.value,ulbs.find(u=>String(u.app_id)===e.target.value))}} aria-label="ULB"><option value="">Select ULB…</option>{allowAll&&<option value="all">All ULBs</option>}{(ulbs||[]).map(u=><option key={u.app_id} value={u.app_id}>{u.relevant?'★ ':''}{u.name} · {u.app_id}{u.missing_since?' (no longer listed)':''}</option>)}</select></div>
 }
 
 export function ScanifyData({s,useForComparison}:any){
@@ -28,13 +39,14 @@ export function ScanifyData({s,useForComparison}:any){
 
 function Fetch({s,useForComparison}:any){
  const [status,,reloadStatus]=useLoad<any>('integrations/scanify');
- const [app,A]=useState(''),[ulb,U]=useState<any>(null),[emp,E]=useState('-1'),[from,F]=useState(''),[to,To]=useState(''),[err,Er]=useState(''),[doc,D]=useState('');
+ const [scope,Scope]=useState('single'),[chosen,Choose]=useState<any[]>([]);
+ const [app,A]=useState(''),[ulb,U]=useState<any>(null),[emp,E]=useState('-1'),[from,F]=useState(()=>wageWeek()[0]),[to,To]=useState(()=>wageWeek()[1]),[err,Er]=useState(''),[doc,D]=useState('');
  const kind='property_counts';
  const [employees]=useLoad<any[]>(app&&app!=='all'?'scanify/employees?app_id='+app:null,[app]);
  const [snapId,Snap]=useState<number|null>(null);
  const [job,J]=useJob(()=>{reloadStatus()});
  useEffect(()=>{if(job?.status==='Succeeded'&&job.snapshot)Snap(job.snapshot)},[job]);
- const start=async()=>{Snap(null);const r=await api('scanify/jobs',{kind,app_id:app==='all'?null:app,all_ulbs:app==='all',from_date:from,to_date:to,user_id:emp,search:''});J(await api('scanify/jobs/'+r.id))};
+ const start=async()=>{Snap(null);const r=await api('scanify/jobs',{kind,app_id:scope==='single'?app:null,all_ulbs:scope!=='single',app_ids:scope==='selected'?chosen.map(u=>u.app_id):undefined,remaining:scope==='remaining',from_date:from,to_date:to,user_id:emp,search:''});J(await api('scanify/jobs/'+r.id))};
  const sheets=(s.documents||[]).filter(d=>/\.(xlsx|xls|csv)$/i.test(d.name));
  return <div className="wb-grid">
  <Section title="Retrieve Scanify data" sub="Fetch property counts for regular and FE workers together. A name ending in FE identifies an FE worker."
@@ -42,12 +54,18 @@ function Fetch({s,useForComparison}:any){
   {status&&!status.token_configured&&<Note kind="warn">Scanify is not configured. A Signatory can add the token under Integrations. You can still import an Excel export below.</Note>}
   {status&&kind==='property_counts'&&!status.house_configured&&<Note kind="warn">The House Scanify details URL is not configured. Set the House URL in Integrations or import an export.</Note>}
   <div className="fields four">
-   <L label="ULB" wide><UlbPicker allowAll value={app} onChange={(v,u)=>{A(v);U(u);E('-1')}}/></L>
+   <L label="Fetch scope"><select value={scope} onChange={e=>{Scope(e.target.value);A('');U(null);E('-1')}}>
+    <option value="single">One ULB</option><option value="selected">Selected ULBs</option><option value="all">All ULBs</option><option value="remaining">Remaining ULBs for these dates</option></select></L>
+   {['single','selected'].includes(scope)&&<L label="ULB" wide><UlbPicker key={scope+chosen.length} value={app} onChange={(v,u)=>{
+    if(scope==='selected'){if(u&&!chosen.some(x=>x.app_id===u.app_id))Choose([...chosen,u]);return}
+    A(v);U(u);E('-1')
+   }}/></L>}
+   {scope==='selected'&&<div className="row gap wrap">{chosen.map(u=><button className="soft small" key={u.app_id} onClick={()=>Choose(chosen.filter(x=>x!==u))}>{u.name} ×</button>)}</div>}
    <L label="Employee"><select value={emp} onChange={e=>E(e.target.value)}><option value="-1">All employees (-1)</option>{(employees||[]).map(x=><option key={x.id} value={x.qr_emp_id}>{x.name} · {x.qr_emp_id}{x.duplicate_name?' (same name as another ID)':''}</option>)}</select></L>
    <L label="From date"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
    <L label="To date"><input type="date" value={to} onChange={e=>To(e.target.value)}/></L>
   </div>
-  <div className="row gap"><Busy label="Fetch from Scanify" disabled={!app||!from||!to} run={start}/>{app&&app!=='all'&&<Busy cls="soft" label="Sync employees for this ULB" run={async()=>{const r=await api('scanify/jobs',{kind:'employees',app_id:app});J(await api('scanify/jobs/'+r.id))}}/>}</div>
+  <div className="row gap"><Busy label="Fetch from Scanify" disabled={(scope==='single'&&!app)||(scope==='selected'&&!chosen.length)||!from||!to} run={start}/>{app&&app!=='all'&&<Busy cls="soft" label="Sync employees for this ULB" run={async()=>{const r=await api('scanify/jobs',{kind:'employees',app_id:app});J(await api('scanify/jobs/'+r.id))}}/>}</div>
   <Note>Long date ranges can take several minutes. You can leave this page; the job continues and appears in the history. Overlapping periods are stored as separate snapshots and are never added together.</Note>
   <JobBanner job={job}/>
   <h3 className="mt">Import Excel fallback</h3>

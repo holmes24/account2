@@ -1,3 +1,4 @@
+import {expensePeriod} from './periods';
 import {useStage} from './review-flow';
 import React,{useState} from 'react';
 import {Plus,Download,Send,CheckCircle2,Undo2,XCircle,Upload} from 'lucide-react';
@@ -152,7 +153,7 @@ export function PaySupervisors({user,open}:any){
 }
 
 function WeeklySheet(){
- const [from,F]=useState(''),[to,T]=useState(''),[which,W]=useState('unpaid'),[paidFrom,PF]=usePaidFrom(),[remark,R]=useState('');
+ const [from,F]=useState(()=>expensePeriod(today())[0]),[to,T]=useState(()=>expensePeriod(today())[1]),[which,W]=useState('unpaid'),[paidFrom,PF]=usePaidFrom(),[remark,R]=useState('');
  const [err,E]=useState('');
  const ready=from&&to&&from<=to;
  const href=`/api/supervisor-payments/bank-sheet?start=${from}&end=${to}&rows=${which}&paid_from=${encodeURIComponent(paidFrom)}&remark=${encodeURIComponent(remark)}`;

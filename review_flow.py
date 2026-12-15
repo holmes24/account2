@@ -59,6 +59,8 @@ FINANCE = {"Accounts", "Signatory"}
 
 def migrate(db):
     db.executescript(SCHEMA)
+    if "proposal" not in {r["name"] for r in db.execute("PRAGMA table_info(review_step)")}:
+        db.execute("ALTER TABLE review_step ADD COLUMN proposal TEXT NOT NULL DEFAULT '{}'")
     cols = {r["name"] for r in db.execute("PRAGMA table_info(fs_expense_sheet)")}
     # received_at: date and time the supervisor's sheet reached the office. final_remark: the narration / remark
     # written at the bottom of the final sheet (deductions made, instructions received).
@@ -204,6 +206,62 @@ def _log(db, u, entity, eid, event, detail):
         se._history(db, u, eid, version, event, detail)
 
 
+def expense_review(db, eid):
+    import supervisor_expenses as se
+    pc = next((step for step in steps(db, EXPENSE, eid) if step["stage"] == COORD), None)
+    proposal = json.loads(pc["proposal"]) if pc else {}
+    lines = se._lines(db, eid)
+    return lines, proposal
+
+
+def review_expenses(db, u, eid, info, stage, payload):
+    import supervisor_expenses as se
+    lines, proposal = expense_review(db, eid)
+    edits = payload.get("edits", {})
+    require(isinstance(edits, dict) and set(edits) <= {str(x["id"]) for x in lines}, "Reload the expense lines.")
+    choice = payload.get("decision")
+    if proposal:
+        require(choice in ("pc", "accounts", "custom"), "Choose the PC deductions, Accounts figures or your own amounts.")
+    if edits or proposal:
+        require(str(payload.get("version")) == str(info["version"]), "Reload the sheet before editing.")
+    proposed, changes = {}, []
+    for line in lines:
+        key = str(line["id"])
+        if key not in edits and key not in proposal:
+            continue
+        patch = edits.get(key, {})
+        require(isinstance(patch, dict), "Invalid expense edit.")
+        before = line["details"].get("cuts", {})
+        cuts = patch.get("cuts", before)
+        if key in proposal and choice != "custom":
+            cuts = proposal[key][choice]
+        amounts = patch.get("amounts", line["amounts"])
+        description = patch.get("description", line["description"])
+        if stage == COORD:
+            require(amounts == line["amounts"] and description == line["description"], "The coordinator may propose deductions only.")
+        checked = se._line(dict(line, description=description, amounts=amounts, details=dict(line["details"], cuts=cuts)),
+                           (info["period_from"], info["period_to"]))
+        after = checked["details"].get("cuts", {})
+        if stage == COORD:
+            if after != before:
+                proposed[key] = dict(accounts=before, pc=after)
+            continue
+        old = [line["description"], line["amounts"], before]
+        new = [checked["description"], checked["amounts"], after]
+        if old != new:
+            import supervisor_qr
+            supervisor_qr.check_line(db, line["id"], checked)
+            changes.append(dict(line=line["id"], before=old, after=new))
+            db.execute("UPDATE fs_expense_line SET description=?,amounts=?,details=? WHERE id=? AND sheet=?",
+                       (new[0], json.dumps(new[1]), json.dumps(dict(line["details"], cuts=after)), line["id"], eid))
+    if proposed:
+        db.execute("UPDATE review_step SET void=?,void_reason='PC proposed deductions' WHERE entity=? AND entity_id=? AND void IS NULL AND stage IN (?,?)",
+                   (now(), EXPENSE, eid, *CHECKS))
+    if proposed or changes or proposal:
+        _log(db, u, EXPENSE, eid, stage + " adjustments", json.dumps(proposed or dict(decision=choice, changes=changes), ensure_ascii=False))
+    return proposed
+
+
 def record(db, u, entity, eid, p):
     """Record one checking stage as done."""
     stage = clean(p.get("stage"), 40)
@@ -229,7 +287,8 @@ def record(db, u, entity, eid, p):
         if entity == WAGE:
             db.execute("UPDATE wage_comparison SET status='Coordinator confirmed',confirmed_by=?,confirmed=?,confirm_note=? WHERE id=?",
                        (u["id"], now(), (f"Recorded by {u['name']} for {on_behalf}: " if on_behalf else "") + note, eid))
-    insert(db, "review_step", entity=entity, entity_id=eid, stage=stage, person=u["id"], at=now(), note=note, on_behalf=on_behalf)
+    proposal = review_expenses(db, u, eid, info, stage, p) if entity == EXPENSE else {}
+    insert(db, "review_step", entity=entity, entity_id=eid, stage=stage, person=u["id"], at=now(), note=note, on_behalf=on_behalf, proposal=json.dumps(proposal))
     who = f"{u['name']} for {on_behalf}" if on_behalf else u["name"]
     _log(db, u, entity, eid, f"{stage} done", f"{stage} by {who}" + (f": {note}" if note else ""))
     return dict(id=eid, stage=current_stage(db, entity, eid))
@@ -339,7 +398,11 @@ def state(db, u, entity, eid):
         if first and first["person"] == u["id"]:
             can["check"] = False
             can["why_not"] = "You did the first check. Someone else must do the second check."
-    return dict(sheet=info, stages=plan, stage=at, timing=_late(db, info, at, since) if at else None,
+    editable, proposal = [], {}
+    if entity == EXPENSE and (can["check"] or can["coordinator"]):
+        lines, proposal = expense_review(db, eid)
+        editable = [dict(id=x["id"], date=x["date"], description=x["description"], amounts=x["amounts"], cuts=x["details"].get("cuts", {})) for x in lines]
+    return dict(editable=editable, proposal=proposal, sheet=info, stages=plan, stage=at, timing=_late(db, info, at, since) if at else None,
                 remarks=remarks(db, entity, eid), open_remarks=open_remarks(db, entity, eid), can=can, kinds=REMARK_KINDS)
 
 

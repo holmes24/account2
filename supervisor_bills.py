@@ -250,6 +250,11 @@ def add_to_sheet(db, u, bid, p):
     line = dict(date=when, description=clean(p.get("description"), 500) or b["name"], amounts={category: p.get("amount")},
                 payment_mode=clean(p.get("payment_mode"), 100), note=f"Bill photo: {b['name']}")
     body = dict(supervisor=b["supervisor"], period_start=when, period_end=when, lines=[line], bill=f"Photo {b['id']}")
+    if p.get("standard_period") and not p.get("into_sheet"):
+        from calendar import monthrange
+        year, month, number = map(int, when.split("-"))
+        start, end = (1, 10) if number <= 10 else (11, 20) if number <= 20 else (21, monthrange(year, month)[1])
+        body.update(period_start=when[:8]+f"{start:02}", period_end=when[:8]+f"{end:02}")
     if p.get("into_sheet"):
         body["into_sheet"] = int(p["into_sheet"])
     else:

@@ -165,6 +165,7 @@ export default function WageRecord() {
             {c.approve_note && <p><b>Signatory:</b> {c.approve_note}</p>}
           </Panel>
         )}
+        {c.status === 'Submitted' && <p className="muted small"><a href={classic('Wages')}>Open Wages in Classic for checker edits and coordinator review</a></p>}
         {c.status === 'Draft' && <p className="muted small">To change counts, payees or rates, <a href={classic('Wages')}>edit this sheet in the classic view</a>. Every change is kept in the history.</p>}
       </RecordLayout>
 

@@ -380,11 +380,26 @@ def create(db, u, p):
 def update(db, u, cid, p):
     finance(u)
     c = one(db, "SELECT * FROM wage_comparison WHERE id=?", (cid,))
-    require(c["status"] in OPEN, "Only a draft comparison can be edited. Use Revise for a submitted or approved sheet.")
+    reviewing = c["status"] == "Submitted"
+    if reviewing:
+        import review_flow as rf
+        review = rf.state(db, u, rf.WAGE, cid)
+        require(review["can"]["check"], "Only the current checker can edit these wages.")
+    else:
+        require(c["status"] in OPEN, "Only drafts and sheets under first or second check can be edited.")
     require(str(c["version"]) == str(p.get("version")), "This comparison changed. Reopen it before saving.")
     pcs = _docs(db, u, p)
     legacy = not c["snapshot"] or one(db, "SELECT kind FROM scanify_snapshot WHERE id=?", (c["snapshot"],))["kind"] == "fe_work"
     result = compute(db, p, historical=legacy and str(c["snapshot"] or "") == str(p.get("snapshot") or ""))
+    if reviewing:
+        assigned = rows(db, "SELECT p.name,p.person,p.beneficiary FROM wage_comparison_payee p JOIN wage_comparison_line l ON l.id=p.line WHERE l.comparison=? AND p.beneficiary IS NOT NULL", (cid,))
+        for line in result["lines"]:
+            for payee in line["payees"]:
+                if payee["beneficiary"]:
+                    require(any(all(payee[k] == old[k] for k in ("name", "person", "beneficiary")) for old in assigned),
+                            "Use bank details to change the account assigned to a worker.")
+        require(not result["blocking"], "Resolve all wage issues before saving this check.")
+        require(str(p.get("snapshot") or "") == str(c["snapshot"] or ""), "Return to draft to change the source snapshot.")
     for (lid,) in db.execute("SELECT id FROM wage_comparison_line WHERE comparison=?", (cid,)).fetchall():
         db.execute("DELETE FROM wage_comparison_payee WHERE line=?", (lid,))
     db.execute("DELETE FROM wage_comparison_line WHERE comparison=?", (cid,))
@@ -392,7 +407,7 @@ def update(db, u, cid, p):
     db.execute("UPDATE wage_comparison SET " + ",".join(f"{k}=?" for k in header) + ",accounts_doc=?,field_doc=?,pcs=?,note=?,modified=?,version=version+1 WHERE id=?",
                (*header.values(), p.get("accounts_doc") or None, p.get("field_doc") or None, pcs, clean(p.get("note"), 1000), now(), cid))
     _store(db, cid, result)
-    audit(db, u["id"], "Edited draft wage comparison", "wage_comparison", cid, f"Rs.{result['total']}")
+    audit(db, u["id"], review["stage"] + " edited wages" if reviewing else "Edited draft wage comparison", "wage_comparison", cid, f"Rs.{result['total']}")
     return cid
 
 

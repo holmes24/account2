@@ -49,7 +49,8 @@ KINDS = {"advance": "Advance adjusted", "qr": "Paid by company QR", "hold": "Amo
 
 
 def migrate(db):
-    db.executescript(SCHEMA)
+    import supervisor_qr
+    db.executescript(SCHEMA + supervisor_qr.SCHEMA)
     if "last_paid" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_expense_sheet)")}:
         db.execute("ALTER TABLE fs_expense_sheet ADD COLUMN last_paid TEXT NOT NULL DEFAULT ''")
     if "hold_ref" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_adjust)")}:
@@ -238,6 +239,7 @@ def edit_advance(db, u, aid, p):
     import supervisor_payments as sp
     se.writer(u)
     current = one(db, "SELECT * FROM fs_advance WHERE id=?", (aid,))
+    require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE advance=?", (aid,)).fetchone(), "Remove linked QR spending before changing this advance.")
     require(not current["cancelled"], "Cancelled entries cannot be edited.")
     require(not db.execute("SELECT 1 FROM fs_advance_back WHERE advance=?", (aid,)).fetchone(),
             "This entry has a recorded return. Correct the return first.")
@@ -278,6 +280,7 @@ def cancel_advance(db, u, aid, p):
     se.writer(u)
     a = one(db, "SELECT * FROM fs_advance WHERE id=?", (aid,))
     require(not a["cancelled"], "This advance is already cancelled.")
+    require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE advance=?", (aid,)).fetchone(), "Remove linked QR spending before changing this advance.")
     require(not db.execute("SELECT 1 FROM fs_advance_back WHERE advance=?", (aid,)).fetchone(),
             "Part of this money is recorded as returned by the supervisor. Remove that first.")
     # A mistaken entry (wrong amount, entered twice) can be cancelled even after it was taken off a sheet,
@@ -312,6 +315,10 @@ def recover_advance(db, u, aid, p):
     raw = str(p.get("amount") or "").replace(",", "").replace("₹", "").strip()
     amt = amount(raw, positive=True) if raw else left
     require(amt <= left, f"Only {_inr(left)} of this advance is outstanding.")
+    if a["kind"] == "Advance for QR payments":
+        spent = sum(_d(x[0]) for x in db.execute("SELECT amount FROM fs_qr_entry WHERE advance=?", (aid,)))
+        returned = sum(_d(x[0]) for x in db.execute("SELECT amount FROM fs_advance_back WHERE advance=?", (aid,)))
+        require(spent + returned + amt <= _d(a["amount"]), "This includes money already spent against the QR advance.")
     when = day(p.get("date") or "")
     require(when >= a["date"], "The return date is before the advance was given.")
     import supervisor_payments as sp
@@ -495,6 +502,8 @@ def remove_adjustment(db, u, jid, p):
     _sheet_for_change(db, u, j["sheet"], p)
     require(not db.execute("SELECT 1 FROM fs_adjust WHERE hold_ref=?", (jid,)).fetchone(),
             "Part of this held amount is already released on a later sheet. Remove that release first.")
+    require(not db.execute("SELECT 1 FROM fs_qr_entry q JOIN fs_expense_line l ON l.id=q.line WHERE q.advance=? AND l.sheet=?", (j["advance"], j["sheet"])).fetchone(),
+            "Remove the linked QR spending first.")
     db.execute("DELETE FROM fs_adjust WHERE id=?", (jid,))
     if j["kind"] == "advance" and j["advance"]:
         # Remembered so the automatic matching never puts back an advance the accountant took off this sheet.

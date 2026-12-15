@@ -283,6 +283,16 @@ class ScanifyIntegration(Base):
             self.assertEqual([m["actual_name"] for m in scanify.identity_on(db, "3098", 152, "2026-03-05")], ["Worker B"])
             self.assertEqual(db.execute("SELECT name FROM scanify_employee WHERE app_id='3098' AND qr_emp_id=152").fetchone()[0], "Worker P")
 
+    def test_selected_then_remaining(self):
+        self.sync_basics()
+        ids = {str(x["Value"]) for x in self.fake.ulbs}
+        first = sorted(ids)[0]
+        for selection, expected in [({"app_ids": [first]}, {first}), ({"remaining": True}, ids - {first})]:
+            start = len(self.fake.calls)
+            job = self.job(kind="property_counts", all_ulbs=True, from_date="2026-07-06", to_date="2026-07-12", **selection)
+            self.assertEqual(job["status"], "Succeeded", job)
+            self.assertEqual({r.headers["AppId"] for r in self.fake.calls[start:] if r.url.path.endswith("GetHouseScanifyDetailsData")}, expected)
+
     def test_fetch_all_ulbs_for_period(self):
         self.sync_basics()
         for kind, endpoint in [("fe_work","GetFEWorkDetailsData"), ("property_counts","GetHouseScanifyDetailsData")]:
@@ -503,6 +513,7 @@ class WageComparisons(Base):
         cid = self.ok(self.acct.post("/api/wage-comparisons", json=body))["id"]
         v = lambda: self.acct.get(f"/api/wage-comparisons/{cid}").json()["version"]
         self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=v())))
+        self.ok(self.acct.post(f"/api/wage-comparisons/{cid}", json=dict(body, version=v(), note="Reviewed rates")))
         self.checks("wage", cid, coordinator=False)
         self.assertEqual(self.sig.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Approve", version=v())).status_code, 400, "Coordinator confirmation first")
         self.assertNotEqual(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Confirm", version=v(), note="ok")).status_code, 200)
@@ -1766,6 +1777,54 @@ class ProcessSheetDec2026(Base):
                                                                        period_start=start, period_end=end,
                                                                        lines=[dict(date=start, description="copies", amounts={"Xerox": "300"}, **line)])))
         return a["id"]
+
+    def test_qr_register(self):
+        url = "/api/supervisor-expenses"
+        sid = self._sheet("QR Register")
+        sheet = lambda: self.ok(self.acct.get(f"{url}/{sid}"))
+        s = sheet()
+        sup = s["supervisor"]
+        body = dict(token="company", supervisor=sup, ulb="Panvel", date="2026-11-02", category="Xerox",
+                    amount="70", bank="Bank", beneficiary="Print shop", sheet=sid, version=s["version"], line=s["lines"][0]["id"])
+        post = lambda **kw: self.acct.post(url+"/qr", json={**body, **kw})
+        self.ok(post())
+        self.ok(post())
+        self.assertEqual(sheet()["lines"][0]["details"]["category_qr"]["Xerox"], "70")
+        advance = self.ok(self.acct.post(url+"/advances", json=dict(supervisor=sup, date=body["date"], amount="100",
+                            kind="Advance for QR payments", note="Copies")))["id"]
+        before = sheet()
+        self.ok(post(token="adv", advance=advance, funding="advance", amount="90", version=before["version"]))
+        self.assertEqual(before["settlement"]["net"], sheet()["settlement"]["net"])
+        self.assertEqual(post(token="extra", advance=advance, funding="advance", amount="20", version=sheet()["version"]).status_code,400)
+        self.ok(post(token="travel", line=None, category="Travelling", version=sheet()["version"]))
+        self.assertEqual(len(sheet()["lines"]),2)
+        register = self.ok(self.acct.get(url+"/qr"))
+        items = [x for x in register["items"] if x["sheet"]==sid]
+        self.assertEqual(len(items),3)
+        self.assertEqual(next(x for x in register["advances"] if x["id"]==advance)["left"], "10")
+        direct = next(x for x in items if not x["advance"] and x["category"]=="Xerox")
+        self.ok(self.acct.post(f"{url}/qr/{direct['id']}/undo", json={}))
+        self.assertFalse(sheet()["lines"][0]["details"].get("category_qr"))
+        self.ok(post(token="fresh", sheet=None, line=None, date="2026-12-04", period_start="2026-12-01", period_end="2026-12-10"))
+
+    def test_pc_deduction_recheck(self):
+        sid = self._sheet("PC deduction")
+        url = f"/api/review/expense/{sid}"
+        action = f"/api/supervisor-expenses/{sid}/action"
+        self.ok(self.acct.post(action, json=dict(action="Submit")))
+        def check(client, stage, **data):
+            st = self.ok(client.get(url))
+            self.assertEqual(st["stage"], stage)
+            return self.ok(client.post(url+"/step", json=dict(stage=stage, version=st["sheet"]["version"], **data)))["stage"]
+        key = str(self.ok(self.acct.get(url))["editable"][0]["id"])
+        check(self.acct, "First check", edits={key:dict(cuts={"Xerox":"10"})})
+        check(self.sig, "Second check", edits={key:dict(description="Copies verified")})
+        self.assertEqual(check(self.acct, "Coordinator review", note="PC verified copies", edits={key:dict(cuts={"Xerox":"40"})}), "First check")
+        self.assertEqual(self.sig.post(action, json=dict(action="Approve")).status_code, 400)
+        check(self.acct, "First check", decision="accounts")
+        self.assertEqual(check(self.sig, "Second check", decision="pc"), "Signatory approval")
+        self.ok(self.sig.post(action, json=dict(action="Approve")))
+        self.assertEqual(self.ok(self.acct.get(url+"/summary"))["deductions"], "40")
 
     def test_checking_stages_remarks_and_approval(self):
         sid = self._sheet("Stage Sup")

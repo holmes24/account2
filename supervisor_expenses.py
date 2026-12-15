@@ -16,15 +16,19 @@ from decimal import Decimal
 
 from database import amount, audit, clean, day, fmt, insert, now, one, require, rows
 
-CATEGORIES = ["Petrol", "Xerox", "Travelling", "Water bottle", "Water can", "Training", "Courier",
+import expense_format
+
+LEGACY_CATEGORIES = ["Petrol", "Xerox", "Travelling", "Water bottle", "Water can", "Training", "Courier",
               "Auto", "Mattress", "Stationery", "Room accessories", "Hotel / Lodge", "Fooding", "Room rent & bills",
               "Parking & toll", "Porter & labour", "Medical", "Repair & hardware", "Mobile recharge", "Other"]
+FORM_CATEGORIES = [item[0] for item in expense_format.HEADS.values()]
+CATEGORIES = FORM_CATEGORIES + [c for c in LEGACY_CATEGORIES if c not in FORM_CATEGORIES]
 # Whole rupee (kept for reference; payable rounding is off, see supervisor_settlement.ROUND_PAYABLE).
 ONE_RUPEE = Decimal(1)
 # Who paid matters: a company QR payment was already paid by the company and is never reimbursed to the supervisor.
 COMPANY_QR = "Company QR (paid by company)"
 PAYMENT_MODES = ["Cash", "Own QR / UPI (paid by supervisor)", COMPANY_QR, "Bank transfer", "Other"]
-TRAVEL = {"Travelling", "Auto", "Petrol"}
+TRAVEL = {"Travelling", "Auto", "Petrol", "Transport expenses", *FORM_CATEGORIES[2:8]}
 # One amount above this on a single line is flagged as a possible typing slip (for example 1,00,000 for 10,000).
 LARGE_AMOUNT = Decimal(10000)
 
@@ -287,7 +291,7 @@ def pick_lists(db, u):
         ulbs = []
     ulbs = sorted(set(ulbs) | {r["ulb"] for r in db.execute("SELECT DISTINCT ulb FROM fs_supervisor WHERE ulb!=''")}, key=str.lower)
     import supervisor_payments as sp
-    return dict(cycles={r["scope"]: [r["start"],r["end"]] for r in rows(db,"SELECT * FROM fs_cycle")}, pcs=pcs, ulbs=ulbs, categories=CATEGORIES, payment_modes=PAYMENT_MODES, pay_modes=sp.MODES, ref_labels=sp.REF_LABEL,
+    return dict(form_heads=expense_format.HEADS, cycles={r["scope"]: [r["start"],r["end"]] for r in rows(db,"SELECT * FROM fs_cycle")}, pcs=pcs, ulbs=ulbs, categories=CATEGORIES, payment_modes=PAYMENT_MODES, pay_modes=sp.MODES, ref_labels=sp.REF_LABEL,
                 supervisors=supervisors(db, u))
 
 
@@ -680,7 +684,7 @@ def checks(db, s):
     by_line, eligible, over, provisional = {}, Decimal(0), Decimal(0), False
     units = defaultdict(lambda: [Decimal(0), None, []])
     company, shared = Decimal(0), 0
-    food_days = {x["date"] for x in s["lines"] if "Fooding" in x["amounts"]}
+    food_days = {x["date"] for x in s["lines"] if {"Fooding","Breakfast","Lunch","Dinner"} & set(x["amounts"])}
     for x in s["lines"]:
         d = x.get("details") or {}
         results = []
@@ -844,6 +848,10 @@ def edit_sheet(db, u, sheet_id, p):
                 require(lid in old, "A line on this sheet could not be found. Reload and try again.")
                 keep.add(lid)
                 prev = old[lid]
+                import supervisor_qr
+                supervisor_qr.check_line(db, lid, line)
+                if prev["date"] != line["date"]:
+                    require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE line=?", (lid,)).fetchone(), "Remove linked QR payments before changing the date.")
                 if (prev.get("details") or {}).get("bill_received") and not line["details"].get("bill_pending"):
                     line["details"]["bill_received"] = prev["details"]["bill_received"]
                 if (prev.get("details") or {}).get("bill_photos"):
@@ -857,6 +865,7 @@ def edit_sheet(db, u, sheet_id, p):
         require(keep or new_lines, "A sheet needs at least one line item.")
         removed = [old[i] for i in old if i not in keep]
         for x in removed:
+            require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE line=?", (x["id"],)).fetchone(), "Unlink QR payments before removing this expense line.")
             db.execute("DELETE FROM fs_expense_line WHERE id=?", (x["id"],))
         for line in new_lines:
             insert(db, "fs_expense_line", sheet=sheet_id, date=line["date"], description=line["description"], amounts=json.dumps(line["amounts"]),
@@ -875,7 +884,7 @@ def edit_sheet(db, u, sheet_id, p):
              dict(reason=clean(p.get("reason"), 500), header=changes, added=added, changed=changed,
                   removed=[_describe(x) for x in removed], total_before=before, total_after=after))
     auto_matches = rows(db, "SELECT id FROM fs_adjust WHERE sheet=? AND kind='advance' AND note='Automatically matched to expense period'", (sheet_id,))
-    if auto_matches:
+    if auto_matches and not db.execute("SELECT 1 FROM fs_qr_entry q JOIN fs_expense_line l ON l.id=q.line WHERE l.sheet=? AND q.advance IS NOT NULL", (sheet_id,)).fetchone():
         db.execute("DELETE FROM fs_adjust WHERE sheet=? AND kind='advance' AND note='Automatically matched to expense period'", (sheet_id,))
         import supervisor_settlement
         supervisor_settlement._bump_history(db, u, sheet_id, "Automatic advance matches recalculated", "Rechecking recorded advances against the edited expense total.")
@@ -938,6 +947,7 @@ def delete_sheet(db, u, sheet_id, p):
     require(not db.execute("SELECT 1 FROM fs_adjust WHERE sheet=?", (sheet_id,)).fetchone(),
             "Advances or company QR payments are adjusted on this sheet. Remove them first, so the advance goes back to outstanding.")
     db.execute("UPDATE fs_upload SET sheet=NULL WHERE sheet=?", (sheet_id,))
+    require(not db.execute("SELECT 1 FROM fs_qr_entry q JOIN fs_expense_line l ON l.id=q.line WHERE l.sheet=?", (sheet_id,)).fetchone(), "Unlink QR payments before deleting the sheet.")
     db.execute("DELETE FROM fs_expense_line WHERE sheet=?", (sheet_id,))
     db.execute("DELETE FROM fs_expense_history WHERE sheet=?", (sheet_id,))
     db.execute("DELETE FROM fs_expense_sheet WHERE id=?", (sheet_id,))
@@ -984,7 +994,7 @@ def xlsx(db, u, sheet_id):
     s = detail(db, u, sheet_id)
     st = s["settlement"]
     cats = [c for c in CATEGORIES if c in STANDARD_CATEGORIES or Decimal(s["category_totals"][c]) > 0]
-    wb = Workbook(); ws = wb.active; ws.title = "Expenses"
+    wb = Workbook(); ws = wb.active; ws.title = "Accounts"
     ws.append(["FIELD SUPERVISOR EXPENSE SHEET"]); ws["A1"].font = Font(bold=True, size=13)
     last = st.get("last_paid")
     for label, value in [("Supervisor", f"{s['name']} ({s['supervisor_code']})"), ("Contact", s["phone"]), ("ULB", s["ulb"]),
@@ -1020,6 +1030,7 @@ def xlsx(db, u, sheet_id):
     if Decimal(st.get("faulty_hold") or 0) > 0:
         block.append(("Less faulty bills held (not paid until fixed)", -money(st["faulty_hold"])))
     block += [("Net payable", money(st["net"]))] + ([("Rounded off", money(st["round_off"]))] if Decimal(st["round_off"]) != 0 else []) + ([("SUPERVISOR OWES (minus)", money("-" + st["excess"]))] if Decimal(st["excess"] or "0") > 0 else [("PAYABLE", money(st["payable"]))])
+    first_footer = ws.max_row + 1
     for label, value in block:
         ws.append(["", label, value])
         if label in ("Passed amount", "PAYABLE", "Net payable"):
@@ -1038,6 +1049,8 @@ def xlsx(db, u, sheet_id):
     ws.column_dimensions["A"].width = 12; ws.column_dimensions["B"].width = 34
     for i in range(3, len(cats) + 8):
         ws.column_dimensions[get_column_letter(i)].width = 12
+    footer = list(ws.iter_rows(min_row=first_footer,max_col=3,values_only=True))
+    expense_format.add_form(wb, s, footer)
     buf = BytesIO(); wb.save(buf)
     return buf.getvalue(), f"Supervisor-expenses-{s['supervisor_code']}-{s['period_start']}-to-{s['period_end']}.xlsx"
 
@@ -1135,6 +1148,9 @@ def parse_sheet(raw):
         wb = load_workbook(BytesIO(raw), data_only=True, read_only=True)
     except Exception:
         raise ValueError("Upload the supervisor's sheet as an Excel file (.xlsx).")
+    form = expense_format.read_form(wb, _date_cell, _money_cell, fmt, require)
+    if form is not None:
+        return form
     for ws in wb.worksheets:
         grid = [list(r) for r in ws.iter_rows(values_only=True)]
         for hi, head in enumerate(grid[:40]):
@@ -1269,7 +1285,7 @@ def _final_item(x):
         return None
     src = x["recorded"] if c in ("keep", "recorded") or (c == "include" and x["recorded"]) or (c == "custom" and x["recorded"]) else x["uploaded"]
     value = d["amount"] if c == "custom" else (x["uploaded"]["amount"] if c == "uploaded" else src["amount"])
-    origin = f"L{x['recorded']['line']}" if x["recorded"] else f"U{x['uploaded']['row']}"
+    origin = f"L{x['recorded']['line']}" if x["recorded"] else f"U{x['uploaded'].get('entry', x['uploaded']['row'])}"
     note = " · ".join(n for n in [src.get("note") or "", d.get("note") or ""] if n)
     return dict(origin=origin, date=x["date"], category=x["category"], amount=value,
                 description=(x["recorded"] or {}).get("description") or (x["uploaded"] or {}).get("description") or "",
@@ -1482,20 +1498,39 @@ def print_html(db, u, sheet_id):
         ("Supervisor", f"{s['name']} ({s['supervisor_code']})"), ("Contact", s["phone"] or "—"), ("ULB", s["ulb"] or "—"),
         ("PC", s["pc_name"] or "—"), ("Expense period", f"{_ddmm(s['period_start'])} to {_ddmm(s['period_end'])}"),
         ("Submitted on", _ddmm(s["submitted_on"]) or "—"), ("Received in office", _received(s)), ("Last paid expense", last_txt)])
-    rows = []
-    for x in s["lines"]:
-        cuts = (x.get("details") or {}).get("cuts") or {}
-        cells = []
-        for c in cats:
-            amt = x["amounts"].get(c)
-            cut = cuts.get(c)
-            cells.append(f"<td class=n>{rs(amt) if amt else ''}{f'<br><span class=cut>less {rs(cut)}</span>' if cut else ''}</td>")
-        why = (x.get("details") or {}).get("cut_reason") or ""
-        dd = x.get("details") or {}
-        note = "; ".join(t for t in [x["payment_mode"] if x["payment_mode"] and x["payment_mode"] != "Self" else "", x["note"], why,
-                                     dd.get("narration") or "", ("FAULTY BILL: " + dd["bill_faulty"].get("reason", "")) if dd.get("bill_faulty") else ""] if t)
-        rows.append(f"<tr><td>{_ddmm(x['date'])}</td><td>{e(x['description'])}</td>{''.join(cells)}<td class=n><b>{rs(x['total'])}</b></td><td>{e(note)}</td></tr>")
-    tot = "".join(f"<td class=n>{rs(s['category_totals'][c])}</td>" for c in cats)
+    tables = []
+    labels = {name: (english, hindi) for name, english, hindi in expense_format.HEADS.values()}
+    for offset in range(0, len(s["lines"]), 10):
+        entries = s["lines"][offset:offset + 10]
+        dates = "".join(f"<th>{_ddmm(x['date'])}</th>" for x in entries)
+        descriptions = "".join(f"<td>{e(x['description'])}</td>" for x in entries)
+        body = []
+        for category in cats:
+            if not any(category in line["amounts"] for line in entries):
+                continue
+            english, hindi = labels.get(category, (category, ""))
+            cells = []
+            subtotal = Decimal(0)
+            for line in entries:
+                value = line["amounts"].get(category)
+                subtotal += Decimal(value or 0)
+                cut = line["details"].get("cuts", {}).get(category)
+                less = f"<br><span class=cut>less {rs(cut)}</span>" if cut else ""
+                cells.append(f"<td class=n>{rs(value) if value else ''}{less}</td>")
+            body.append(f"<tr><th>{e(english)}<br><small>{e(hindi)}</small></th>{''.join(cells)}<td class=n>{rs(subtotal)}</td></tr>")
+        notes = []
+        for line in entries:
+            details = line["details"]
+            faulty = details.get("bill_faulty", {}).get("reason")
+            parts = [line["payment_mode"], line["note"], details.get("cut_reason"), details.get("narration"),
+                     "FAULTY BILL: " + faulty if faulty else ""]
+            notes.append("<td>" + e("; ".join(filter(None, parts))) + "</td>")
+        totals = "".join(f"<td class=n>{rs(x['total'])}</td>" for x in entries)
+        total = sum(Decimal(x["total"]) for x in entries)
+        tables.append(f"""<table class=lines><thead><tr><th>Date / तारीख</th>{dates}<th>Total</th></tr>
+            <tr><th>Details of expenses</th>{descriptions}<td></td></tr></thead><tbody>{''.join(body)}
+            <tr><th>Paid by / notes</th>{''.join(notes)}<td></td></tr></tbody>
+            <tfoot><tr><th>TOTAL</th>{totals}<td class=n>{rs(total)}</td></tr></tfoot></table>""")
     block = [("Total expenses claimed", rs(st["claimed"])), ("Less deductions (cuts on the lines)", "− " + rs(st["deductions"])), ("Passed amount", rs(st["passed"]))]
     words = {"advance": "Less advance", "qr": "Less company QR payment", "hold": "Less amount held", "release": "Add held amount released",
              "oldbal": "Less old balance (Signatory confirmed)"}
@@ -1531,7 +1566,7 @@ body{{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#111;margin:24px;font-
 h1{{font-size:17px;margin:0 0 2px;letter-spacing:.02em}} .sub{{color:#555;margin:0 0 12px}}
 table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #888;padding:4px 6px;vertical-align:top;text-align:left}}
 .hdr{{width:auto;margin-bottom:12px}} .hdr th{{background:#f1f1f1;width:130px}} .hdr td{{min-width:280px}}
-.lines th{{background:#f1f1f1;font-size:11px}} .n{{text-align:right;white-space:nowrap}} .cut{{color:#b42318;font-size:11px}}
+.lines{{margin-bottom:12px;overflow-wrap:anywhere}} .lines th{{background:#f1f1f1;font-size:11px}} .n{{text-align:right;white-space:nowrap}} .cut{{color:#b42318;font-size:11px}}
 .lines tfoot td{{font-weight:700;background:#f7f7f7}}
 .foot{{display:flex;gap:24px;margin-top:14px;align-items:flex-start}} .settle{{width:380px}} .settle .pay td{{font-weight:700;background:#eef5ea}}
 .bank{{margin-top:10px}} .bank th{{background:#f1f1f1;width:130px}}
@@ -1542,9 +1577,7 @@ table{{border-collapse:collapse;width:100%}} th,td{{border:1px solid #888;paddin
 <div class=bar><button onclick="window.print()">Print</button> <span class=sub>Status: {e(status)}. Same figures as the Excel download.</span></div>
 <h1>FIELD SUPERVISOR EXPENSE SHEET</h1><p class=sub>Cuts are shown in red under the amount they were taken from.</p>
 <table class=hdr>{head}</table>
-<table class=lines><thead><tr><th>Date</th><th>Description</th>{''.join(f'<th class=n>{e(c)}</th>' for c in cats)}<th class=n>Total</th><th>Paid by / notes</th></tr></thead>
-<tbody>{''.join(rows) or '<tr><td colspan=99>No lines.</td></tr>'}</tbody>
-<tfoot><tr><td></td><td>TOTAL</td>{tot}<td class=n>{rs(s['total'])}</td><td></td></tr></tfoot></table>
+{''.join(tables)}
 <div class=foot><div class=settle><table>{settle}</table>
 <table class=bank><tr><th colspan=2>BANK DETAILS (PAY TO)</th></tr>{bank}</table></div>
 <div class=sign>{signs}</div></div>{remark}

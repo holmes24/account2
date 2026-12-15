@@ -1,3 +1,4 @@
+import {wageWeek} from './periods';
 import React,{useEffect,useState} from 'react';
 import {Plus,Download,Pencil,Trash2,RotateCcw,CheckCircle2,Upload,Undo2} from 'lucide-react';
 import {api} from './lib';
@@ -21,7 +22,7 @@ function usePayOptions(defaultRemark:string){
 
 /** One bank payment sheet for every approved wage sheet in a period: the weekly sheet finance pays from. */
 function PeriodSheet(){
- const [from,F]=useState(''),[to,T]=useState(''),[type,Ty]=useState(''),[which,W]=useState('unpaid');
+ const [from,F]=useState(()=>wageWeek()[0]),[to,T]=useState(()=>wageWeek()[1]),[type,Ty]=useState(''),[which,W]=useState('unpaid');
  const opts=usePayOptions('');
  const ready=from&&to&&from<=to;
  const href=`/api/bank-sheets?start=${from}&end=${to}&wage_type=${encodeURIComponent(type)}&rows=${which}&${opts.query}`;

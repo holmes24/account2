@@ -605,6 +605,18 @@ def create_job(db, u, p, retry_of=None):
     from accounts import finance
     finance(u)
     kind, params = _params(p, allow_bulk=True)
+    if params.get("all_ulbs") and ("app_ids" in p or p.get("remaining")):
+        active_ids = {str(row[0]) for row in db.execute("SELECT app_id FROM scanify_ulb WHERE missing_since IS NULL")}
+        if p.get("remaining"):
+            fetched = db.execute("SELECT app_id FROM scanify_snapshot WHERE kind=? AND from_date=? AND to_date=? AND user_id='-1' AND search='' AND status='Current'",
+                                 (kind, params["from_date"], params["to_date"]))
+            targets = active_ids - {str(row[0]) for row in fetched}
+            require(targets, "All active ULBs already have counts for this period.")
+        else:
+            require(isinstance(p["app_ids"], list), "Select ULBs.")
+            targets = {str(value) for value in p["app_ids"]}
+            require(targets and targets <= active_ids, "Choose active ULBs from the list.")
+        params["app_ids"] = sorted(targets)
     secret, _ = token()
     require(secret, "Scanify is not configured. Set the bearer token in Integrations or import an Excel export instead.")
     if kind == "property_counts":
@@ -666,7 +678,7 @@ def run_job(job):
             _finish(jid, "Succeeded", f"{summary['total']} ULBs synchronized, {summary['renamed']} renamed, {summary['missing']} no longer listed (kept)."
                     + ("" if new else " Content unchanged since the last snapshot.") + (f" {len(issues)} invalid rows ignored." if issues else ""), "\n".join(issues[:50]), sid)
         elif job["kind"] == "employees" or params.get("all_ulbs"):
-            targets = [params["app_id"]] if params.get("app_id") else None
+            targets = [params["app_id"]] if params.get("app_id") else params.get("app_ids")
             if targets is None:
                 with connect() as db:
                     query = "SELECT app_id FROM scanify_ulb WHERE missing_since IS NULL ORDER BY name" if params.get("all_ulbs") else "SELECT app_id FROM scanify_ulb WHERE relevant=1 ORDER BY name"
@@ -680,7 +692,7 @@ def run_job(job):
             def one_ulb(app):
                 try:
                     if params.get("all_ulbs"):
-                        scoped = {k:v for k,v in params.items() if k != "all_ulbs"}
+                        scoped = {k:v for k,v in params.items() if k not in ("all_ulbs", "app_ids")}
                         sid, _, _, _ = _fetch_work(cfg, job["kind"], dict(scoped, app_id=app), actor, jid)
                     else:
                         data = request(cfg, "employees", {"AppId": app})
