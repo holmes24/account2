@@ -28,15 +28,28 @@ const shortMode=(m:string)=>!m?'':/company/i.test(m)?'Paid by company QR':/^own/
 function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=false}:any){
  const [query,search]=useState('');
  const [filled,filter]=useState(readonly);
+ const matrix=React.useRef<HTMLDivElement>(null);
+ const [expanded,expand]=useState(false);
+ useEffect(()=>{
+  const sync=()=>expand(document.fullscreenElement===matrix.current);
+  document.addEventListener('fullscreenchange',sync);
+  return ()=>document.removeEventListener('fullscreenchange',sync);
+ },[]);
+ const [compact,setCompact]=useState(!readonly);
+ const [selected,selectLine]=useState(0);
+ const index=Math.min(selected,lines.length-1);
+ const current=lines[index];
  const [legacy,showLegacy]=useState(false);
  const wrap=React.useRef<HTMLDivElement>(null);
  const rows=Object.entries(heads||{}).map(([row,values]:any)=>({row:Number(row),key:values[0],label:values[1],hindi:values[2]}));
  const groups:any={10:'Local travel',14:'Travelling',21:'Stay, water & logistics',32:'Labour',35:'Field supplies & auto',41:'Fooding',45:'Room & other expenses',61:'Additional expense heads'};
  for(const c of categories){
-  if(!rows.some(r=>r.key===c)&&(legacy||query||lines.some(l=>l.amounts[c])))rows.push({row:61,key:c,label:c,hindi:''});
+  if(!rows.some(r=>r.key===c)&&(compact||legacy||query||lines.some(l=>l.amounts[c])))rows.push({row:61,key:c,label:c,hindi:''});
  }
  const visible=rows.filter(r=>(!filled||lines.some(l=>Number(l.amounts[r.key])))&&[r.key,r.label,r.hindi].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
  function add(){
+  selectLine(lines.length);
+  filter(false);search('');
   set([...lines,blankLine(lines[lines.length-1]?.date||period?.[0]||'')]);
   requestAnimationFrame(()=>{const el=wrap.current;if(el)el.scrollLeft=el.scrollWidth});
  }
@@ -46,8 +59,10 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
  const upd=(i:number,patch:any)=>set(lines.map((l:any,j:number)=>j===i?{...l,...patch}:l));
  const totals=Object.fromEntries(order.map((c:string)=>[c,sum(lines.map((l:any)=>DEC.test(l.amounts?.[c]||'')?l.amounts[c]:'0'))]));
  const key=(l:any)=>l.id||l.key;
- const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}</td>:(
-   <td key={l.id||l.key} className={Number(l.amounts[c])?"has-value":""}><input aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
+ const Cell=compact?"div":"td";
+ const [opened,setOpened]=useState<{line:any,category:string}|null>(null);
+ function renderDetails(l:any,i:number,c:string){
+  const fields=<>
     {(l.amounts?.[c]||l.details?.category_qr?.[c])&&!/company/i.test(l.payment_mode||'')&&<label className="fs-sub"><span>Company QR</span><input className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={l.details?.category_qr?.[c]||''} onChange={e=>upd(i,{details:{...l.details,category_qr:{...l.details?.category_qr,[c]:e.target.value.trim()}}})}/></label>}
     {KM_CATS.includes(c)&&(l.amounts?.[c]||(c==='Auto'&&l.details?.km&&!KM_CATS.some(k=>l.amounts?.[k])))&&<label className="fs-sub"><span>Km</span><input className={'num'+(!l.details?.km?' need':'')} inputMode="decimal" placeholder="km" value={l.details?.km||''} onChange={e=>upd(i,{details:{...l.details,km:e.target.value.trim()}})}/></label>}
     {c==='Petrol'&&l.amounts?.Petrol&&<><label className="fs-sub"><span>Tracko km</span><input className="num" inputMode="decimal" placeholder="Tracko" title="Distance shown in Tracko for this trip" value={l.details?.tracko_km||''} onChange={e=>upd(i,{details:{...l.details,tracko_km:e.target.value.trim()}})}/></label>
@@ -55,18 +70,92 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
      {l.details?.pay_km&&<label className="fs-sub"><span>Who told</span><input placeholder="e.g. Nilesh sir, call 12/09" value={l.details?.km_note||''} onChange={e=>upd(i,{details:{...l.details,km_note:e.target.value}})}/></label>}</>}
     {QTY_CATS.includes(c)&&(l.amounts?.[c]||l.details?.qty)&&<label className="fs-sub"><span>Qty</span><input className="num" inputMode="decimal" placeholder="units" value={l.details?.qty||''} onChange={e=>upd(i,{details:{...l.details,qty:e.target.value.trim()}})}/></label>}
     {c==='Auto'&&l.amounts?.Auto&&<label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.separate_auto} onChange={e=>upd(i,{details:{...l.details,separate_auto:e.target.checked}})}/><span>Separate auto</span></label>}
-    {l.amounts?.[c]&&<label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>}</td>
+    {(l.amounts?.[c]||l.details?.cuts?.[c])&&<label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>}
+  </>;
+  return fields;
+ }
+ const active=current&&opened?.line===key(current)&&visible.some(r=>r.key===opened?.category&&(!filled||Number(current.amounts[r.key])))?opened?.category:null;
+ const detailBar=React.useRef<HTMLDivElement>(null);
+ function enterDetails(e:React.KeyboardEvent<HTMLInputElement>){
+  if(e.key!=='Enter'||e.nativeEvent.isComposing)return;
+  e.preventDefault();
+  const bar=detailBar.current;
+  (bar?.querySelector<HTMLInputElement>('input.need')||bar?.querySelector<HTMLInputElement>('input'))?.focus();
+ }
+ function advanceDetail(e:React.KeyboardEvent<HTMLDivElement>){
+  if(e.key!=='Enter'||e.nativeEvent.isComposing||!(e.target instanceof HTMLInputElement))return;
+  e.preventDefault();
+  const inputs=Array.from(e.currentTarget.querySelectorAll('input'));
+  const next=inputs[inputs.indexOf(e.target)+1];
+  if(next)next.focus();
+  else matrix.current?.querySelector<HTMLInputElement>('.bill-head.is-active input')?.focus();
+ }
+ const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}</td>:(
+   <Cell key={l.id||l.key} className={Number(l.amounts[c])?"has-value":""}><input onFocus={compact?()=>setOpened({line:key(l),category:c}):undefined} onKeyDown={compact?enterDetails:undefined} aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
+    {!compact&&renderDetails(l,i,c)}
+   </Cell>
  );
- return <div className="expense-matrix">
+ return <div className="expense-matrix" ref={matrix}>
   <div className="row gap wrap matrix-tools">
    <strong>Expense lines</strong>
+   {compact&&document.fullscreenEnabled&&<button type="button" className="soft small" onClick={()=>expanded?document.exitFullscreen():matrix.current?.requestFullscreen()}>{expanded?'Back to bill':'Expand lines'}</button>}
+   {!readonly&&!expanded&&<div className="entry-switch">{[true,false].map(mode=><button type="button" key={String(mode)} aria-pressed={compact===mode} onClick={()=>{setCompact(mode);search('');filter(false)}}>{mode?'Quick entry':'Full sheet'}</button>)}</div>}
    <input aria-label="Find expense head" placeholder="Find an expense head…" value={query} onChange={e=>search(e.target.value)}/>
    <label><input type="checkbox" checked={filled} onChange={e=>filter(e.target.checked)}/> Filled only</label>
-   {!readonly&&<><label><input type="checkbox" checked={legacy} onChange={e=>showLegacy(e.target.checked)}/> Additional heads</label>
+   {!readonly&&<>{!compact&&<label><input type="checkbox" checked={legacy} onChange={e=>showLegacy(e.target.checked)}/> Additional heads</label>}
     <button type="button" className="soft small" onClick={add}><Plus size={14}/>Add line</button></>}
    <b>{inr(sum(lines.map(lineTotal)))}</b>
   </div>
-  <div className="matrix-scroll" ref={wrap}>
+  {compact?<div className="bill-entry">
+   {current?<React.Fragment key={key(current)}>
+    <div className="bill-line">
+     <select aria-label="Expense line" value={index} onChange={e=>selectLine(Number(e.target.value))}>
+      {lines.map((l,i)=><option key={key(l)} value={i}>Line {i+1} · {l.date?ddmmyyyy(l.date):'No date'} · {inr(lineTotal(l))} {l.description}</option>)}
+     </select>
+     <span>Submitted <b>{inr(lineTotal(current))}</b></span>
+     <span>Deductions <b>{inr(cutTotal(current))}</b></span>
+     <button type="button" className="textbtn" onClick={()=>set(lines.filter((_,i)=>i!==index))}>Remove line</button>
+    </div>
+    <div className="bill-meta">
+     <label>Date<input type="date" aria-label={'Date, line '+(index+1)} min={period?.[0]} max={period?.[1]} value={current.date} onChange={e=>upd(index,{date:e.target.value})}/></label>
+     <label>Description<input aria-label={'Description, line '+(index+1)} placeholder="Route or purpose" value={current.description} onChange={e=>upd(index,{description:e.target.value})}/></label>
+     <label>Who paid<input list="fs-modes" placeholder="Choose or type" value={current.payment_mode||''} onChange={e=>upd(index,{payment_mode:e.target.value})}/></label>
+     <label>Remarks<input value={current.note||''} onChange={e=>upd(index,{note:e.target.value})}/></label>
+     <label>Narration<input value={current.details?.narration||''} onChange={e=>upd(index,{details:{...current.details,narration:e.target.value}})}/></label>
+     <label>Deduction reason<input value={current.details?.cut_reason||''} onChange={e=>upd(index,{details:{...current.details,cut_reason:e.target.value}})}/></label>
+     <label><input type="checkbox" checked={!!current.details?.bill_pending} onChange={e=>upd(index,{details:{...current.details,bill_pending:e.target.checked}})}/> Bill to come</label>
+    </div>
+    <div className="expense-strip" ref={detailBar} onKeyDown={advanceDetail}>
+     <strong>{active||'Quick entry'}</strong>
+     {active&&(current.amounts[active]||current.details?.cuts?.[active]||current.details?.category_qr?.[active]||(active==='Room accessories'&&current.details?.qty)||(active==='Auto'&&current.details?.km&&!current.amounts.Petrol))
+      ?renderDetails(current,index,active)
+      :<span>Type an amount. Tab moves to the next expense. Enter opens its details.</span>}
+    </div>
+    <div className="bill-columns">
+    {[[10,14,32],[21,41],[35,61],[45]].map(column=><div key={column[0]}>
+    {column.map(start=>{
+     const starts=Object.keys(groups).map(Number);
+     const i=starts.indexOf(start);
+     const items=visible.filter(r=>r.row>=start&&r.row<(starts[i+1]??Infinity)&&(!filled||Number(current.amounts[r.key])));
+     if(!items.length)return null;
+     return <section className="bill-group" key={start}>
+     <h4>{groups[start]}</h4>
+     <div className="bill-heads">
+     {items.map(r=><div className={'bill-head'+(active===r.key?' is-active':'')} key={r.key}>
+      <span title={[r.label,r.hindi].join(' · ')}>{r.key}
+       {current.amounts[r.key]&&KM_CATS.includes(r.key)&&!current.details?.km&&<small className="km-warning"> · km missing</small>}
+       {Number(current.details?.category_qr?.[r.key])>0&&<small> · QR {inr(current.details.category_qr[r.key])}</small>}
+       {Number(current.details?.cuts?.[r.key])>0&&<small className="fs-red"> · −{inr(current.details.cuts[r.key])}</small>}
+      </span>{renderAmount(current,index,r.key)}
+     </div>)}
+     </div>
+     </section>
+    })}
+    </div>)}
+    </div>
+    {!visible.some(r=>!filled||Number(current.amounts[r.key]))&&<p>No matching expenses on this line. <button type="button" className="textbtn" onClick={()=>{search('');filter(false)}}>Show all</button></p>}
+   </React.Fragment>:<p>Use Add line to enter an expense.</p>}
+  </div>:<div className="matrix-scroll" ref={wrap}>
    <table aria-label="Expense sheet by date">
     <thead><tr><th scope="row">Date <small>तारीख</small></th>
      {lines.map((l,i)=><th key={key(l)}>{readonly?ddmmyyyy(l.date):<div className="row"><input type="date" aria-label={'Date, line '+(i+1)} value={l.date} min={period?.[0]} max={period?.[1]} onChange={e=>upd(i,{date:e.target.value})}/>
@@ -87,7 +176,7 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
     </tbody>
     <tfoot><tr><th>Total submitted</th>{lines.map(l=><td key={key(l)}>{inr(lineTotal(l))}</td>)}<td>{inr(sum(lines.map(lineTotal)))}</td></tr></tfoot>
    </table>
-  </div>
+  </div>}
   {!readonly&&<>
   {invalidAmounts(lines)&&<p role="alert" className="error">Enter amounts using digits and a decimal point, for example 35.50. Totals exclude entries marked invalid.</p>}
   <p className="muted small">Under each amount, <b>Less</b> is your deduction on it (the red cut on paper), for example 24 on an auto claim of 60. Petrol and Auto also get a <b>Km</b> box for the Tracko-field distance; room accessories get a <b>Qty</b> box. Where Rate master suggests a cut, it shows as a small number with a question mark: press it to use it. Only the deductions you enter reduce the payable.</p>
