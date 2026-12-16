@@ -319,3 +319,42 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
  .bill-line{gap:10px}
  .bill-meta label:has(input[type=date]){grid-column:1/-1}
 }
+
+/* QR inbox and allocation panel */
+.qri-tools,.qri-upload,.qri-option{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:10px}
+.qri-upload,.qri-picker{padding:12px;background:#f2f9f7;border:1px solid #d0e6df;border-radius:8px;margin:8px 0}
+.qri-upload{align-items:end}
+.qri-upload label{display:grid;gap:4px;font-size:12px;min-width:0}
+.qri-upload input,.qri-upload select,.qri-tools input,.qri-table input:not([type=checkbox]){
+ background:white;border:1px solid #c4d9d6;border-radius:6px;color:#163732;padding:7px;max-width:100%;box-sizing:border-box;font:inherit
+}
+.qri-upload input,.qri-upload select{min-width:0}
+.qri-tools input[type=search]{flex:1;min-width:min(230px,100%)}
+.qri-tools b{margin-left:auto;color:#12665c}
+.qri-picker .qri-tools b{margin:0 auto 0 0}
+.qri-table small{display:block;color:#465f59;margin-top:3px}
+.qri-table input:not([type=checkbox]){width:115px}
+.qri-table .qr-paid{width:88px!important;text-align:right}
+.qri-table .row{flex-wrap:nowrap}
+.qri-table tr:has(:checked){background:#e6f7f2}
+.qri-option{border-top:1px solid #d0e6df;padding-top:6px}
+.bill-entry .qri-option input:not([type=checkbox]){width:100px;text-align:right;margin-left:auto}
+.quick-fields .pick-qr{font-size:12px;margin-left:8px}
+.quick-fields .qr-linked{display:block;color:#12665c;font-weight:500}
+.qri-image{display:block;max-width:100%;width:360px;max-height:48vh;object-fit:contain;margin:0 auto}
+.qri-table button:disabled,.qri-tools button:disabled:not([aria-busy=true]),.qri-upload button:disabled{cursor:not-allowed}
+.match-payments .dt-wrap{max-height:310px;overflow:auto}
+.match-payments small{display:block;color:#476461}
+.match-payments select,.match-payments .qri-option input{font:inherit;max-width:320px;padding:6px;border:1px solid #bddad5;border-radius:6px;background:white}
+.match-payments .qri-option input{width:95px;margin-left:auto;text-align:right}
+.match-payments button:disabled{cursor:not-allowed}
+
+.qri-payee{overflow-wrap:anywhere;min-width:125px;max-width:230px}
+.qri-option .qri-payee{flex:1}
+.qri-payee small{display:block;color:#476461;margin-top:3px}
+.qri-picker .qri-payment{display:flex;flex-wrap:wrap;gap:5px 8px}
+.qri-picker .qri-payment label{display:grid;gap:3px;font-size:12px;color:#25413e}
+.qri-picker .qri-payment input,.bill-entry .qri-option .qri-payment input:not([type=checkbox]){width:116px;min-width:0;padding:6px;border:1px solid #bddad5;border-radius:5px;background:white;text-align:left;font:inherit}
+.qri-picker .qri-payment input[inputmode=decimal]{text-align:right}
+.match-payments .qri-payment{min-width:122px}
+.qri-option label:has(input[type=checkbox]){display:inline-flex;gap:5px;align-items:center;cursor:pointer}

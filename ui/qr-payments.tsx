@@ -1,3 +1,4 @@
+import {QrInbox} from './qr-inbox';
 import React,{useState} from 'react';
 import {api} from './lib';
 import {Busy,DataTable,ErrorText,L,Note,Section,ddmmyyyy,inr,useLoad} from './workbench';
@@ -13,14 +14,23 @@ function newEntry(){
 
 export function QrPayments({canWrite,open}:any){
  const [opts,err]=useLoad<any>('supervisor-expenses/options');
+ const [tab,mode]=useState(0);
+ if(err)return <ErrorText e={err}/>;
+ if(!opts)return <p>Loading QR payments…</p>;
+ return <div className="wb-grid">
+  <div className="tabs">{['QR inbox','Company QR','Against QR advance'].map((label,i)=><button key={label} className={tab===i?'active':''} onClick={()=>mode(i)}>{label}</button>)}</div>
+  {tab===0?<QrInbox opts={opts} canWrite={canWrite} open={open}/>:<Register key={tab} advance={tab===2} opts={opts} canWrite={canWrite} open={open}/>}
+ </div>
+}
+
+function Register({advance,opts,canWrite,open}:any){
  const [data,error,reload]=useLoad<any>(endpoint);
- const [advance,mode]=useState(false);
  const [form,set]=useState(newEntry);
  const [target,select]=useState('');
  const [sheetId,pick]=useState('');
  const [issue,show]=useState(false);
  const [saved,done]=useState(0);
- if(err||error)return <ErrorText e={err||error}/>;
+ if(error)return <ErrorText e={error}/>;
  if(!data||!opts)return <p>Loading QR payments…</p>;
  const supervisor=opts.supervisors.find(x=>String(x.id)===form.supervisor);
  const drafts=data.drafts.filter(x=>x.supervisor===supervisor?.id&&x.ulb===form.ulb&&x.period_start<=form.date&&x.period_end>=form.date);
@@ -41,7 +51,6 @@ export function QrPayments({canWrite,open}:any){
   await reload();
  }
  return <div className="wb-grid">
-  <div className="tabs">{['Company QR','Against QR advance'].map((label,i)=><button key={label} className={advance===!!i?'active':''} onClick={()=>{mode(!!i);update({advance:'',token:crypto.randomUUID()})}}>{label}</button>)}</div>
   {canWrite&&<Section title={advance?'Record spending from a QR advance':'Record a company QR payment'}
    sub={advance?'Choose the advance already matched to the sheet. Spending uses its balance without a second deduction.':'The company-paid amount comes off the supervisor’s reimbursement.'}>
    <div className="fields four">

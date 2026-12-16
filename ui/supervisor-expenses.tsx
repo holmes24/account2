@@ -1,3 +1,4 @@
+import {QrInbox,PaymentPicker,ComparisonQr} from './qr-inbox';
 import {CompanyQrAmount,ReviewPanel,LineTools,SheetFacts} from './review-flow';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
@@ -85,7 +86,7 @@ function ExpensePicker({rows,groups,selected,onAdd}:any){
  </div>;
 }
 
-function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,readonly=false}:any){
+function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period,suggest,heads,readonly=false}:any){
  const lines=readonly?sourceLines:sourceLines.map(categoryPayments);
  const [query,search]=useState('');
  const [filled,filter]=useState(readonly);
@@ -120,6 +121,7 @@ function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,
  const upd=(i:number,patch:any)=>set(lines.map((l:any,j:number)=>j===i?{...l,...patch}:l));
  const totals=Object.fromEntries(order.map((c:string)=>[c,sum(lines.map((l:any)=>DEC.test(l.amounts?.[c]||'')?l.amounts[c]:'0'))]));
  const key=(l:any)=>l.id||l.key;
+ const [choosing,choose]=useState<any>(null);
  const chosen=current?Object.keys(current.amounts):[];
  function addHead(c:string){
   upd(index,{amounts:{...current.amounts,[c]:''}});
@@ -136,7 +138,9 @@ function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,
   if(c==='Auto')delete details.separate_auto;
   if(c==='Petrol')for(const field of ['pay_km','tracko_km','km_note'])delete details[field];
   if(KM_CATS.includes(c)&&!KM_CATS.some(k=>k in amounts))delete details.km;
-  upd(index,{amounts,details});
+  const qr_picks={...current.qr_picks};
+  delete qr_picks[c];
+  upd(index,{amounts,details,qr_picks,qr_manual:{...current.qr_manual,[c]:undefined}});
  }
  function deduction(l:any,i:number,c:string){
   return <label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input aria-label={c+' deduction, line '+(i+1)} className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>;
@@ -163,7 +167,9 @@ function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,
    const qr={...details.category_qr},by={...details.category_modes};
    if(value)qr[c]=value;else delete qr[c];
    if(choice&&choice!==company)by[c]=choice;else delete by[c];
-   upd(i,{details:{...details,category_qr:qr,category_modes:by}});
+   const qr_picks={...l.qr_picks};
+   delete qr_picks[c];
+   upd(i,{qr_picks,qr_manual:{...l.qr_manual,[c]:undefined},details:{...details,category_qr:qr,category_modes:by}});
   }
   return <div className={'expense-payment'+(Number(paid)>0?' is-qr':'')}>
     <select title={c+" · Who paid"} aria-label={c+' who paid, line '+(i+1)} disabled={!l.amounts[c]&&!paid} value={partial?'split':mode} onChange={e=>{
@@ -228,7 +234,9 @@ function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,
       const problem=paymentIssue(current,c);
       return <div className="quick-expense" key={c}>
        <div className="quick-fields">
-        <strong>{c}</strong>
+        <strong>{c}{supervisor&&<button className="textbtn pick-qr" type="button" onClick={()=>choose(choosing?.line===key(current)&&choosing?.head===c?null:{line:key(current),head:c})}>
+         {Object.keys(current.qr_picks?.[c]||{}).length?'Edit selection':'Select QR'}</button>}
+         {current.qr_links?.[c]?.map(r=><small key={r.id} className="qr-linked">QR #{r.id} · {inr(r.amount)}</small>)}</strong>
         <label><span>Amount (₹)</span>{claim(current,index,c)}</label>
         {deduction(current,index,c)}
         {paymentFields(current,index,c)}
@@ -236,6 +244,14 @@ function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,
         <button type="button" className="remove-head" title={'Remove '+c} aria-label={'Remove '+c} onClick={()=>removeHead(c)}><X size={16}/></button>
        </div>
 
+       {supervisor&&choosing?.line===key(current)&&choosing.head===c&&<PaymentPicker lines={lines} supervisor={supervisor} ulb={ulb} category={c} period={period} line={current}
+        close={()=>choose(null)} apply={(parts,paid,manual)=>{
+         const qr_picks={...current.qr_picks},category_qr={...current.details?.category_qr},category_modes={...current.details?.category_modes};
+         if(Object.keys(parts).length)qr_picks[c]=parts;else delete qr_picks[c];
+         if(paid)category_qr[c]=paid;else delete category_qr[c];
+         delete category_modes[c];
+         upd(index,{qr_picks,qr_manual:{...current.qr_manual,[c]:manual},details:{...current.details,category_qr,category_modes}});choose(null);
+        }}/>}
        {(KM_CATS.includes(c)||QTY_CATS.includes(c))&&<div className="quick-extra">{renderDetails(current,index,c)}</div>}
       </div>;
      })}
@@ -277,7 +293,7 @@ function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,
  </div>;
 }
 
-const cleanLines=(lines:any[])=>lines.filter(l=>l.date||l.description||Object.values(l.amounts||{}).some(Boolean)).map(l=>({id:l.id,date:l.date,description:l.description,payment_mode:l.payment_mode,note:l.note,details:Object.fromEntries(Object.entries(l.details||{}).filter(([,v])=>v!==''&&v!==false&&v!==undefined)),amounts:Object.fromEntries(Object.entries(l.amounts||{}).filter(([,v])=>v!==''&&v!==undefined))}));
+const cleanLines=(lines:any[])=>lines.filter(l=>l.date||l.description||Object.values(l.amounts||{}).some(Boolean)).map(l=>({id:l.id,qr_picks:l.qr_picks,date:l.date,description:l.description,payment_mode:l.payment_mode,note:l.note,details:Object.fromEntries(Object.entries(l.details||{}).filter(([,v])=>v!==''&&v!==false&&v!==undefined)),amounts:Object.fromEntries(Object.entries(l.amounts||{}).filter(([,v])=>v!==''&&v!==undefined))}));
 
 /** Enter a bill. If the supervisor already has a sheet for the period, the lines are added to it. */
 /** Typed names, as on the paper form. Matches a supervisor already saved (same name and PC), else a new one is added on save. */
@@ -367,7 +383,7 @@ function BillForm({opts,close,saved,preset}:any){
    </div>
    {existing?<Note kind="warn">This supervisor already has a sheet for this period. These lines will be added to it, and the change is kept in its history.</Note>:overlaps.length?<Note kind="warn"><b>{who.name} already has a sheet for {overlaps.map((o:any)=>`${ddmmyyyy(o.period_start)} to ${ddmmyyyy(o.period_end)}`).join(', ')}, which overlaps these dates.</b> Two sheets for the same days can lead to paying twice. What should happen to these lines?<div className="fs-choice">{overlaps.map((o:any)=><label key={o.id}><input type="radio" checked={into===String(o.id)} onChange={()=>Into(String(o.id))}/> Add them to the sheet for {ddmmyyyy(o.period_start)} to {ddmmyyyy(o.period_end)} (recommended)</label>)}<label><input type="radio" checked={into==='separate'} onChange={()=>Into('separate')}/> Keep a separate sheet for {ddmmyyyy(p.period_start)} to {ddmmyyyy(p.period_end)}</label></div></Note>:who.name.trim()&&<Note>A new sheet will be created for this period.</Note>}
    {bigAmounts(lines).length>0&&<Note kind="warn">Please check {bigAmounts(lines).length===1?'this large amount':'these large amounts'} against the bill: {bigAmounts(lines).join('; ')}. One extra zero is an easy slip (₹1,00,000 instead of ₹10,000).</Note>}
-   <LinesGrid heads={opts.form_heads} lines={lines} set={setLines} categories={opts.categories} modes={opts.payment_modes} period={[p.period_start,p.period_end]}/>
+   <LinesGrid supervisor={sup} ulb={who.ulb} heads={opts.form_heads} lines={lines} set={setLines} categories={opts.categories} modes={opts.payment_modes} period={[p.period_start,p.period_end]}/>
    <ErrorText e={err}/>
   </div>
   <footer><button className="soft" onClick={close}>Cancel</button><button className="primary" disabled={busy||invalidLines(lines)} onClick={save}>{busy?'Saving…':existing||(overlaps.length&&into!=='separate')?'Add to existing sheet':'Save sheet'}</button></footer>
@@ -471,7 +487,7 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
      <L label="Reason for change"><input value={edit.h.reason} onChange={e=>Ed({...edit,h:{...edit.h,reason:e.target.value}})} placeholder="e.g. bill amount corrected"/></L>
     </div>
     <p className="muted small">Name, contact, ULB and PC here change this sheet only. To change the supervisor everywhere, use “PCs and field supervisors”.</p>
-    <LinesGrid heads={opts.form_heads} lines={edit.lines} set={(l:any)=>Ed({...edit,lines:l})} categories={opts.categories} modes={opts.payment_modes} period={[edit.h.period_start,edit.h.period_end]} suggest={suggest}/>
+    <LinesGrid supervisor={s.supervisor} ulb={edit.h.ulb} heads={opts.form_heads} lines={edit.lines} set={(l:any)=>Ed({...edit,lines:l})} categories={opts.categories} modes={opts.payment_modes} period={[edit.h.period_start,edit.h.period_end]} suggest={suggest}/>
     {Object.keys(suggest).length>0&&<button className="soft small" onClick={()=>Ed({...edit,lines:edit.lines.map((l:any)=>{const g=suggest[l.id];if(!g)return l;const cuts={...(l.details?.cuts||{})};Object.entries(g).forEach(([c,v]:any)=>{if(!cuts[c])cuts[c]=String(v)});return {...l,details:{...l.details,cuts,cut_reason:l.details?.cut_reason||'As per Rate master'}}})})}>Use all Rate master suggestions</button>}
     <ErrorText e={e2}/>
     <div className="row gap mt"><button className="primary" disabled={invalidLines(edit.lines)} onClick={saveEdit}>Save changes</button><button className="soft" onClick={()=>{Ed(null);E2('')}}>Cancel</button></div>
@@ -498,11 +514,12 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     <SheetFacts s={s} id={id} canWrite={canWrite} changed={async()=>{await load();changed()}}/>
     <Settlement s={s} id={id} canWrite={canWrite} user={user} changed={async()=>{await load();changed()}}/>
     {s.pay?.status!=='Draft'&&<ReviewPanel key={s.version} entity="expense" id={id} user={user} changed={async()=>{await load();changed()}}/>}
+    {!!(s.qr_inbox?.pending||s.qr_inbox?.unallocated)&&<Note kind="warn">QR inbox for this period · {s.qr_inbox.pending} pending · {inr((s.qr_inbox.unallocated/100).toFixed(2))} confirmed but unallocated. In Quick entry, choose Select QR beside an expense to record a payment or use a remaining balance.</Note>}
     <PayPanel s={s} id={id} user={user} canWrite={canWrite} compare={compare} changed={async()=>{await load();changed()}}/>
     <div className="auditFilter"><h3>Expense lines</h3><div role="group" aria-label="Filter expense lines">{[['all','All lines',reviewedLines.length],['flagged','Policy flags',exceptions.length],['bills_awaited','Missing bills',pendingBills.length]].map(([key,label,count])=><button key={key} className="soft" aria-pressed={lineFilter===key} onClick={()=>setLineFilter(key)}>{label} ({count})</button>)}</div></div>
     {lineFilter!=='all'&&!visibleLines.length&&<p role="status">No lines match this filter.</p>}
     {canWrite&&s.pay?.status==='Draft'&&lineFilter==='all'?<>
-     <LinesGrid heads={opts.form_heads} lines={draftLines||s.lines} set={DraftLines} categories={opts.categories} modes={opts.payment_modes} period={[s.period_start,s.period_end]} suggest={suggest}/>
+     <LinesGrid supervisor={s.supervisor} ulb={s.ulb} heads={opts.form_heads} lines={draftLines||s.lines} set={DraftLines} categories={opts.categories} modes={opts.payment_modes} period={[s.period_start,s.period_end]} suggest={suggest}/>
      <ErrorText e={lineError}/><div className="row gap mt"><button className="primary" disabled={invalidLines(draftLines||s.lines)} onClick={saveLines}>Save expense lines</button></div>
      {(s.lines||[]).length>0&&<details className="mt" open={(s.lines||[]).some((l:any)=>l.details?.bill_faulty||l.details?.narration)}><summary><b>Bill checks: mark a bill faulty or add a narration</b> <span className="muted small">(saved lines only: press Save expense lines first if you changed anything above; amounts are not changed here)</span></summary>
       <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Description</th><th className="num">Total</th><th>Bill check</th></tr></thead><tbody>
@@ -559,6 +576,7 @@ const CHOICE_LABEL:any={keep:'Keep',exclude:'Leave out',recorded:'Use our amount
 const CHOICES:any={'Match':['keep','exclude'],'Amount differs':['recorded','uploaded','custom','exclude'],'Only in upload':['include','exclude'],'Only in records':['include','exclude'],'Outside period':['exclude']};
 
 function CompareView({id,close,changed,canWrite,openSheet}:any){
+ const [allocations,assign]=useState<any[]>([]);
  const [d,err,load]=useLoad<any>('supervisor-expenses/uploads/'+id);
  const [x,X]=useState<any>(null);const data=x||d;
  const [kind,K]=useState(''),[e2,E2]=useState(''),[reason,R]=useState(''),[draft,Dr]=useState<any>({});
@@ -572,7 +590,7 @@ function CompareView({id,close,changed,canWrite,openSheet}:any){
  const diff=(r:any)=>r.recorded&&r.uploaded?sum([r.uploaded.amount,'-'+r.recorded.amount]):'';
  return <Modal title={`${data.supervisor_name} · ${ddmmyyyy(data.period_start)} to ${ddmmyyyy(data.period_end)}`} sub={`Supervisor's file ${data.file_name}, uploaded ${stamp(data.received)} by ${data.uploader_name||'—'} · ${data.status==='Settled'?'Final sheet saved':data.status==='Replaced'?'Replaced by a later upload':'Waiting for your decisions'}`} onClose={close} wide>
   <div className="pad">
-   {data.stale&&<Note kind="warn">The recorded expenses changed after this sheet was uploaded. Compare again before settling (this clears the decisions). {open&&<Busy cls="textbtn" label="Compare again" run={async()=>{X(await api(`supervisor-expenses/uploads/${id}/recompare`,{}))}}/>}</Note>}
+   {data.stale&&<Note kind="warn">The recorded expenses changed after this sheet was uploaded. Compare again before settling (this clears the decisions). {open&&<Busy cls="textbtn" label="Compare again" run={async()=>{X(await api(`supervisor-expenses/uploads/${id}/recompare`,{}));assign([])}}/>}</Note>}
    <div className="comparisonHead"><div><h3>Comparison progress</h3><p role="status">{data.rows.length-data.undecided} of {data.rows.length} rows decided · {inr(data.final_total)} {data.undecided?'in decided rows':'final sheet total'}</p></div>
     <a className="soft" href={`/api/supervisor-expenses/uploads/${id}/file`}><Download size={14}/>Supervisor’s original file</a></div>
    <div className="row gap" style={{marginBottom:10}}>
@@ -593,6 +611,7 @@ function CompareView({id,close,changed,canWrite,openSheet}:any){
     <button className="soft small" onClick={()=>bulk('Amount differs','uploaded')}>Different amounts: use supervisor's</button></>}
     {pending('Only in upload').length>0&&<button className="soft small" onClick={()=>bulk('Only in upload','include')}>Add remaining supervisor-only lines</button>}
     {pending('Only in records').length>0&&<button className="soft small" onClick={()=>bulk('Only in records','include')}>Keep remaining records missing from their sheet</button>}</div>}
+   {open&&!data.stale&&<ComparisonQr sheet={data} assignments={allocations} assign={assign}/>}
    <ErrorText e={e2}/>
    <h3 className="mt">Totals by category</h3>
    <div className="dt-wrap"><table className="dt"><thead><tr><th></th>{used.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th></tr></thead><tbody>
@@ -602,7 +621,7 @@ function CompareView({id,close,changed,canWrite,openSheet}:any){
    </tbody></table></div>
    <div className="row gap mt">
     {open&&<><input aria-label="Final sheet note" placeholder="Note (optional), e.g. checked with PC" value={reason} onChange={e=>R(e.target.value)} style={{minWidth:260}}/>
-     <Busy label={data.undecided?`Decide ${data.undecided} more row${data.undecided>1?'s':''} first`:'Save final sheet'} disabled={!!data.undecided||data.stale} run={async()=>{await api(`supervisor-expenses/uploads/${id}/settle`,{reason});await load();X(null);changed()}}/></>}
+     <Busy label={data.undecided?`Decide ${data.undecided} more row${data.undecided>1?'s':''} first`:'Save final sheet'} disabled={!!data.undecided||data.stale} run={async()=>{await api(`supervisor-expenses/uploads/${id}/settle`,{reason,qr_allocations:allocations});await load();X(null);changed()}}/></>}
     {data.status==='Settled'&&!data.sheet&&<Note>Comparison complete. These bills are accounted for on their original sheets. Additional payable: {inr(0)}.</Note>}
     {data.status==='Settled'&&data.sheet&&<div className="fs-next"><div><b>✓ Comparison done.</b> Final sheet saved on {stamp(data.settled_at)}: {inr(data.final?.total)}. The supervisor's expense sheet now shows these final lines.<small>Next step: open the expense sheet and press <b>Send for approval</b>.</small></div>{data.sheet&&openSheet&&<button className="primary" onClick={()=>openSheet(data.sheet)}>Go to the expense sheet →</button>}</div>}
     {data.status==='Replaced'&&<Note kind="warn">A later upload of this sheet replaced this one, so nothing needs deciding here. It is kept for reference.</Note>}
@@ -755,7 +774,7 @@ export function FieldSubmissions(){
    form.reset();
   }finally{setBusy(false)}
  }
- return <Section title="My expenses" sub="Upload daily receipts or send the final Excel sheet for your expense period.">
+ return <><QrInbox field canWrite/><Section title="My expenses" sub="Upload daily receipts or send the final Excel sheet for your expense period.">
   <form className="pad" onSubmit={send}>
    <div className="row gap"><label>Upload <select disabled={busy} value={sheet?'sheet':'bill'} onChange={e=>setSheet(e.target.value==='sheet')}><option value="bill">Bill photos</option><option value="sheet">Final expense sheet</option></select></label>
    {sheet&&<><label>From <input required type="date" name="period_start"/></label><label>To <input required type="date" name="period_end"/></label></>}
@@ -763,7 +782,7 @@ export function FieldSubmissions(){
    <button disabled={busy} className="primary">{busy?'Uploading…':'Submit expenses'}</button></div>
    <div role="status">{results.map((x,i)=><p key={i}>{x}</p>)}</div>
   </form>
- </Section>
+ </Section></>
 }
 function BillUpload({opts,close,saved,current}:any){
  const [auto,setAuto]=useState(true);

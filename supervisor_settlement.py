@@ -52,7 +52,10 @@ KINDS = {"advance": "Advance adjusted", "qr": "Paid by company QR", "hold": "Amo
 
 def migrate(db):
     import supervisor_qr
-    db.executescript(SCHEMA + supervisor_qr.SCHEMA)
+    import qr_inbox
+    db.executescript(SCHEMA + supervisor_qr.SCHEMA + qr_inbox.SCHEMA)
+    if "bank" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_qr_upload)")}:
+        db.execute("ALTER TABLE fs_qr_upload ADD COLUMN bank TEXT NOT NULL DEFAULT ''")
     if "last_paid" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_expense_sheet)")}:
         db.execute("ALTER TABLE fs_expense_sheet ADD COLUMN last_paid TEXT NOT NULL DEFAULT ''")
     if "hold_ref" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_adjust)")}:

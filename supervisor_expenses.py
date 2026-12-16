@@ -566,9 +566,15 @@ def _save_bill(db, u, p):
                           version=1, creator=u["id"], created=now(), modified=now())
         version = 1
         event = "Created supervisor expense sheet"
-    for line in lines:
-        insert(db, "fs_expense_line", sheet=sheet_id, date=line["date"], description=line["description"], amounts=json.dumps(line["amounts"]),
+    picks = {}
+    for raw, line in zip(p["lines"], lines):
+        lid = insert(db, "fs_expense_line", sheet=sheet_id, date=line["date"], description=line["description"], amounts=json.dumps(line["amounts"]),
                payment_mode=line["payment_mode"], note=line["note"], bill=bill, created=now(), details=json.dumps(line["details"]))
+        if raw.get("qr_picks"):
+            writer(u)
+            picks[lid] = raw["qr_picks"]
+    import qr_inbox
+    qr_inbox.apply_picks(db,u,sheet_id,picks)
     total = sum((_total(x["amounts"]) for x in lines), Decimal(0))
     _history(db, u, sheet_id, version, event, dict(bill=bill, submitted_on=submitted, lines=len(lines), amount=fmt(total),
                                                      added=[_describe(x) for x in lines]))
@@ -637,6 +643,18 @@ def detail(db, u, sheet_id):
     reader(u)
     s = _sheet_row(db, sheet_id)
     s["lines"] = _lines(db, sheet_id)
+    import qr_inbox
+    s["qr_inbox"] = qr_inbox.overview(db,s)
+    by_line = {line["id"]:line for line in s["lines"]}
+    for link in _company_entries(db, s["supervisor"], (s["period_start"],s["period_end"])):
+        line = by_line.get(link["line"])
+        if line is None:
+            continue
+        recorded = line.setdefault("qr_recorded", {})
+        head = link["category"]
+        recorded[head] = fmt(Decimal(recorded.get(head, "0")) + Decimal(link["amount"]))
+        if link["upload"]:
+            line.setdefault("qr_links",{}).setdefault(head,[]).append(dict(id=link["upload"],amount=link["amount"]))
     bills_by_line = {}
     for bill in rows(db, "SELECT id,name,line FROM fs_bill WHERE sheet=? ORDER BY id", (sheet_id,)):
         bills_by_line.setdefault(bill["line"], []).append(bill)
@@ -911,6 +929,7 @@ def edit_sheet(db, u, sheet_id, p):
     changes = [f"{label[k]} from {shown(k, s[k])} to {shown(k, v)}" for k, v in header.items() if str(s[k] or "") != str(v or "")]
     old = {x["id"]: x for x in _lines(db, sheet_id)}
     keep, added, changed = set(), [], []
+    picks = {}
     if "lines" in p:
         new_lines = []
         for raw in p["lines"] or []:
@@ -919,6 +938,8 @@ def edit_sheet(db, u, sheet_id, p):
             if lid:
                 require(lid in old, "A line on this sheet could not be found. Reload and try again.")
                 keep.add(lid)
+                if raw.get("qr_picks"):
+                    picks[lid] = raw["qr_picks"]
                 prev = old[lid]
                 import supervisor_qr
                 supervisor_qr.check_line(db, lid, line)
@@ -933,24 +954,33 @@ def edit_sheet(db, u, sheet_id, p):
                     db.execute("UPDATE fs_expense_line SET date=?,description=?,amounts=?,payment_mode=?,note=?,details=? WHERE id=?",
                                (line["date"], line["description"], json.dumps(line["amounts"]), line["payment_mode"], line["note"], json.dumps(line["details"]), lid))
             else:
-                new_lines.append(line)
+                new_lines.append((line,raw.get("qr_picks")))
         require(keep or new_lines, "A sheet needs at least one line item.")
         removed = [old[i] for i in old if i not in keep]
         for x in removed:
             require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE line=?", (x["id"],)).fetchone(), "Unlink QR payments before removing this expense line.")
             db.execute("DELETE FROM fs_expense_line WHERE id=?", (x["id"],))
-        for line in new_lines:
-            insert(db, "fs_expense_line", sheet=sheet_id, date=line["date"], description=line["description"], amounts=json.dumps(line["amounts"]),
+        for line, selection in new_lines:
+            lid = insert(db, "fs_expense_line", sheet=sheet_id, date=line["date"], description=line["description"], amounts=json.dumps(line["amounts"]),
                    payment_mode=line["payment_mode"], note=line["note"], bill="", created=now(), details=json.dumps(line["details"]))
+            if selection:
+                picks[lid] = selection
             added.append(_describe(line))
     else:
         removed = []
         for x in old.values():
             require(period[0] <= x["date"] <= period[1], f"The line dated {x['date']} is outside the new period. Change or remove it first.")
-    require(changes or added or changed or removed, "Nothing changed.")
+    if header["ulb"] != s["ulb"] or period != (s["period_start"],s["period_end"]):
+        conflict = db.execute("""SELECT 1 FROM fs_qr_upload q JOIN fs_qr_link a ON q.id=a.upload
+            JOIN fs_qr_entry r ON r.id=a.entry JOIN fs_expense_line l ON l.id=r.line WHERE l.sheet=?
+            AND (q.ulb<>? OR q.expense_date NOT BETWEEN ? AND ?)""",(sheet_id,header["ulb"],*period)).fetchone()
+        require(not conflict, "Unlink QR payments outside this ULB or period before changing the sheet.")
+    require(changes or added or changed or removed or picks, "Nothing changed.")
     version = s["version"] + 1
     db.execute("UPDATE fs_expense_sheet SET period_start=?,period_end=?,submitted_on=?,name=?,phone=?,ulb=?,pc_name=?,note=?,version=?,modified=? WHERE id=?",
                (*header.values(), version, now(), sheet_id))
+    import qr_inbox
+    qr_inbox.apply_picks(db,u,sheet_id,picks)
     before, after = _totals(list(old.values()))[1], _totals(_lines(db, sheet_id))[1]
     _history(db, u, sheet_id, version, "Edited supervisor expense sheet",
              dict(reason=clean(p.get("reason"), 500), header=changes, added=added, changed=changed,
@@ -980,6 +1010,10 @@ def merge_sheets(db, u, source_id, p):
     writer(u)
     src, dst = _sheet_row(db, source_id), _sheet_row(db, int(p.get("into") or 0))
     require(src["id"] != dst["id"], "Choose a different sheet to merge into.")
+    if src["supervisor"] != dst["supervisor"] or src["ulb"] != dst["ulb"]:
+        linked = db.execute("""SELECT 1 FROM fs_qr_link a JOIN fs_qr_entry e ON e.id=a.entry
+            JOIN fs_expense_line l ON l.id=e.line WHERE l.sheet=?""", (source_id,)).fetchone()
+        require(not linked, "Unlink inbox payments before moving lines to another supervisor or ULB.")
     if src["supervisor"] != dst["supervisor"]:
         pair = next((x for x in _renamed_pairs(db,src) if x["source"]==source_id and x["target"]==dst["id"]), None)
         require(pair and p.get("confirm_move") == pair and p.get("version") is not None and p.get("into_version") is not None,
@@ -1291,6 +1325,15 @@ def parse_sheet(raw):
                      "(Petrol, Xerox, Travelling, ...) or Category and Amount columns. The Excel download of a sheet works as a template.")
 
 
+def _company_entries(db, supervisor, period):
+    # Payments recorded in either register are already accounted for. Only a
+    # manually entered company amount without a register entry can be matched.
+    return rows(db, """SELECT e.line,e.category,e.amount,a.upload FROM fs_expense_sheet s
+        JOIN fs_expense_line l ON l.sheet=s.id JOIN fs_qr_entry e ON e.line=l.id
+        LEFT JOIN fs_qr_link a ON a.entry=e.id
+        WHERE s.supervisor=? AND l.date BETWEEN ? AND ? AND e.advance IS NULL""", (supervisor,*period))
+
+
 def _recorded_items(db, sheet_id):
     out = []
     if not sheet_id:
@@ -1449,6 +1492,21 @@ def upload_detail(db, u, uid):
         current = _period_records(db, x["supervisor"], (x["period_start"], x["period_end"]), x["sheet"])
         x["stale"] = external(rec) != external(current)
     x["categories"] = CATEGORIES
+    x["ulb"] = (_sheet_row(db,x["sheet"]) if x["sheet"] else _supervisor(db,x["supervisor"]))["ulb"]
+    registered = {}
+    for entry in _company_entries(db,x["supervisor"],(x["period_start"],x["period_end"])):
+        key = (entry["line"],entry["category"])
+        registered[key] = registered.get(key,Decimal(0)) + Decimal(entry["amount"])
+    for row in x["rows"]:
+        f = _final_item(row)
+        if f:
+            c = f["category"]
+            details = f["details"]
+            paid = Decimal(details.get("category_qr",{}).get(c) or 0)
+            cut = Decimal(details.get("cuts",{}).get(c) or 0)
+            linked = registered.get(((row["recorded"] or {}).get("line"), c),Decimal(0))
+            row["qr_manual"] = fmt(max(Decimal(0), paid - linked))
+            row["qr_capacity"] = "0" if company_paid(f["payment_mode"]) else fmt(max(Decimal(0),Decimal(f["amount"])-cut-linked))
     return x
 
 
@@ -1505,6 +1563,8 @@ def settle(db, u, uid, p):
     require(not x["stale"], "The recorded expenses changed after this sheet was uploaded. Compare again before settling.")
     require(not x["undecided"], f"Settle every row first: {x['undecided']} row{'s' if x['undecided'] > 1 else ''} still need a decision.")
     final = [f for f in (_final_item(r) for r in x["rows"]) if f]
+    selections = p.get("qr_allocations", [])
+    require(not selections or final, "Include expenses before assigning QR payments.")
     if not final and not x["sheet"] and all((r["recorded"] or {}).get("protected") for r in x["rows"]) and x["rows"]:
         db.execute("UPDATE fs_upload SET status='Settled',final=?,settled_by=?,settled_at=? WHERE id=?",
                    (json.dumps(dict(lines=[], totals=x["final_totals"], total="0")), u["id"], now(), uid))
@@ -1525,6 +1585,9 @@ def settle(db, u, uid, p):
             g["details"]["cuts"] = cuts
             if old.get("cut_reason"):
                 g["details"]["cut_reason"] = old["cut_reason"]
+    if selections:
+        import qr_inbox
+        qr_inbox.comparison_picks(x["rows"],groups,selections)
     lines = sorted(groups.values(), key=lambda g: g["date"])
     reason = clean(p.get("reason"), 500) or f"Final sheet from the supervisor's uploaded file {x['file_name']}"
     transfers = {}

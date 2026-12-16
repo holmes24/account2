@@ -7,4 +7,4 @@ pypdfium2==4.30.0
 Pillow>=11.3,<13
 xlrd==2.0.2
 httpx>=0.28,<0.29
-
+zxing-cpp==2.3.0

@@ -245,6 +245,53 @@ def build_router(user):
 
     import supervisor_qr as qr
 
+    import qr_inbox as inbox
+
+    @r.get("/qr-inbox")
+    def inbox_list(start:str="", end:str="", search:str="", status:str="", page:int=0,
+                   supervisor:int=0, ulb:str="", category:str="", scoped:bool=False, u=Depends(user)):
+        with connect() as db:
+            return inbox.listing(db,u,start,end,search,status,page,supervisor,ulb,category,scoped)
+
+    @r.get("/qr-inbox/categories")
+    def inbox_categories(u=Depends(user)):
+        return se.CATEGORIES
+
+    @r.post("/qr-inbox")
+    async def inbox_upload(file:UploadFile=File(...), supervisor:int=Form(0), category:str=Form(""),
+                           date:str=Form(...), token:str=Form(...), u=Depends(user)):
+        from starlette.concurrency import run_in_threadpool
+        with connect() as db:
+            se.submission_owner(db,u,supervisor)
+        image = await run_in_threadpool(inbox.read_image, await file.read(inbox.MAX_BYTES+1))
+        with transaction() as db:
+            return inbox.upload(db,u,supervisor,category,date,token,image)
+
+    @r.get("/qr-inbox/{qid}/image")
+    def inbox_image(qid:int, u=Depends(user)):
+        se.reader(u)
+        with connect() as db:
+            from database import one
+            data = one(db,"SELECT data FROM fs_qr_image WHERE upload=?", (qid,))["data"]
+        return Response(data,media_type="image/png",headers={"Cache-Control":"private, no-store"})
+
+    @r.post("/qr-inbox/confirm")
+    def inbox_confirm(p:dict,u=Depends(user)):
+        with transaction() as db:
+            return inbox.confirm(db,u,p.get("items"))
+
+    @r.post("/qr-inbox/{qid}/dismiss")
+    def inbox_dismiss(qid:int,p:dict,u=Depends(user)):
+        from database import audit,clean,require
+        se.writer(u)
+        reason = clean(p.get("reason"),250)
+        require(reason,"Enter a reason.")
+        with transaction() as db:
+            result=db.execute("UPDATE fs_qr_upload SET dismissed=? WHERE id=? AND paid IS NULL AND dismissed IS NULL",(reason,qid))
+            require(result.rowcount==1,"Only pending QR uploads can be dismissed.")
+            audit(db,u["id"],"QR upload dismissed","fs_qr_upload",qid,reason)
+            return {"id":qid}
+
     @r.get("/supervisor-expenses/qr")
     def qr_list(u=Depends(user)):
         with connect() as db:

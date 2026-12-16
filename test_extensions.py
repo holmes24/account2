@@ -1894,6 +1894,112 @@ class ProcessSheetDec2026(Base):
         self.ok(self.acct.post(f"{url}/{sid}/action",json=dict(action="Submit")))
         self.assertNotIn("added",self.ok(send(clear.replace("11-2025","10-2025"),owner=owner)))
 
+    def test_qr_inbox_confirm_and_reconcile(self):
+        import zxingcpp
+        from PIL import Image
+        import supervisor_expenses as se
+        from database import transaction
+        with transaction() as db:
+            se.sync_all(db)
+        url = "/api/qr-inbox"
+        sheets = "/api/supervisor-expenses"
+        sid = self._sheet("Inbox matching fixture", details=dict(category_qr=dict(Xerox="40")))
+        sheet = lambda: self.ok(self.acct.get(f"{sheets}/{sid}"))
+        sup = sheet()["supervisor"]
+        def upload(token, date="2026-11-02", client=self.acct, supervisor=sup):
+            image = Image.fromarray(zxingcpp.write_barcode(zxingcpp.BarcodeFormat.QRCode,
+                "upi://pay?pa=fixture@upi&pn=Demo%20Shop&am=300&ifsc=TEST0001000"))
+            buf = io.BytesIO()
+            image.save(buf,format="PNG")
+            return client.post(url,data=dict(token=token,supervisor=supervisor,date=date),
+                               files={"file":("qr.png",buf.getvalue(),"image/png")})
+        self.assertEqual(upload("spoof",client=self.field).status_code,400)
+        own = self.ok(upload("own",client=self.field,supervisor=0))
+        q = self.ok(upload("inbox-1"))
+        self.assertEqual(q["merchant"],"Demo Shop")
+        self.assertEqual(q["id"],self.ok(upload("inbox-1"))["id"])
+        self.assertEqual(upload("again").status_code,400)
+        self.assertEqual(sheet()["qr_inbox"]["pending"],1)
+        self.assertEqual(self.ok(self.field.get(url))["items"][0]["id"],own["id"])
+        self.assertEqual(self.field.get(f"{url}/{q['id']}/image").status_code,400)
+        confirm = lambda *items:self.acct.post(url+"/confirm",json=dict(items=items))
+        payment = dict(id=q["id"],amount="300",reference="demoRef01")
+        self.assertEqual(self.field.post(url+"/confirm",json=dict(items=[payment])).status_code,400)
+        self.assertEqual(self.ok(confirm(payment))["linked"],0)
+        self.assertEqual(confirm(payment).status_code,400)
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]),260)
+        self.assertFalse(sheet()["lines"][0].get("qr_links"))
+        second = self.ok(upload("second",date="2026-11-03"))["id"]
+        third = self.ok(upload("third",date="2026-11-04"))["id"]
+        two = dict(id=second,amount="75")
+        three = dict(id=third,amount="125")
+        self.assertEqual(confirm(two,dict(three,reference="demoref01")).status_code,400)
+        self.assertEqual(sheet()["qr_inbox"]["pending"],2)
+        self.assertEqual(self.ok(confirm(two,three))["linked"],0)
+        def add(date,value,**kwargs):
+            return self.acct.post(sheets,json=dict(supervisor=sup,period_start="2026-11-02",period_end="2026-11-07",
+                lines=[dict(date=date,amounts=dict(Xerox=value),**kwargs)]))
+        self.ok(add("2026-11-03","75"))
+        self.assertEqual(sheet()["qr_inbox"]["unallocated"],50000)
+        selection = dict(details=dict(category_qr=dict(Xerox="125")),qr_picks=dict(Xerox={str(third):"125"}))
+        self.ok(add("2026-11-05","175",**selection))
+        self.assertEqual(add("2026-11-05","175",**selection).status_code,400)
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]),385)
+        self.assertEqual(sheet()["qr_inbox"]["unallocated"],37500)
+        self.assertEqual(len(sheet()["lines"]),3)
+        # Compare a consolidated sheet. Confirmed payments remain unlinked until Finance picks the lines.
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Date","Particulars","Xerox","Metro"])
+        ws.append(["02/11/2026","copies",300,None])
+        ws.append(["03/11/2026","copies",75,None])
+        ws.append(["05/11/2026","copies",175,None])
+        ws.append(["07/11/2026","trip",None,75])
+        buf = io.BytesIO()
+        wb.save(buf)
+        uid = self.ok(self.acct.post(sheets+"/uploads",data=dict(supervisor=sup,period_start="2026-11-02",period_end="2026-11-07"),
+            files={"file":("report.xlsx",buf.getvalue(),XLSX)}))["id"]
+        path = sheets+f"/uploads/{uid}"
+        comparison = self.ok(self.acct.get(path))
+        # ₹40 manually entered can be linked, while the registered ₹125 stays reserved.
+        self.assertEqual(comparison["rows"][0]["qr_manual"], "40")
+        self.assertEqual(comparison["rows"][0]["qr_capacity"], "300")
+        self.assertEqual(comparison["rows"][2]["qr_capacity"], "50")
+        metro = next(row["id"] for row in comparison["rows"] if row["category"]=="Metro")
+        self.ok(self.acct.post(path+"/decide",json=dict(decisions={str(metro):dict(choice="include")})))
+        assign = lambda *parts:self.acct.post(path+"/settle",json=dict(qr_allocations=parts))
+        def part(qid,row,value):
+            return dict(id=qid,row=row,amount=value)
+        self.assertEqual(assign(part(own["id"],metro,"10")).status_code,400)
+        self.assertEqual(assign(part(q["id"],metro,"80")).status_code,400)
+        self.assertEqual(sheet()["qr_inbox"]["unallocated"],37500)
+        self.ok(assign(part(q["id"],1,"260"),part(q["id"],metro,"40"),part(second,metro,"35")))
+        self.assertEqual(sheet()["lines"][0]["qr_recorded"], {"Xerox":"260"})
+        self.assertEqual(sheet()["lines"][0]["details"]["category_qr"], {"Xerox":"260"})
+        self.assertEqual(sheet()["qr_inbox"]["unallocated"],4000)
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]),165)
+        self.assertEqual(len(sheet()["lines"][-1]["qr_links"]["Metro"]),2)
+        # Only pending or partly used QRs appear. A failed save must not confirm a payment.
+        fourth = self.ok(upload("fourth",date="2026-11-06"))["id"]
+        def remaining():
+            return self.ok(self.acct.get(url,params=dict(status="remaining",supervisor=sup,search="TEST0001000")))["items"]
+        self.assertEqual({r["id"] for r in remaining()}, {second,fourth})
+        info = dict(amount="50",verified=False)
+        def inline(qid,value):
+            return dict(details=dict(category_qr=dict(Xerox=value)),
+                        qr_picks=dict(Xerox={str(qid):dict(amount=value,confirmation=info)}))
+        self.assertEqual(add("2026-11-06","50",**inline(fourth,"50")).status_code,400)
+        info["verified"] = True
+        self.assertEqual(add("2026-11-06","50",**inline(own["id"],"50")).status_code,400)
+        self.assertEqual(add("2026-11-06","60",**inline(fourth,"60")).status_code,400)
+        self.assertEqual(sheet()["qr_inbox"]["pending"],1)
+        split = [dict(date="2026-11-06",amounts=dict(Xerox=v),**inline(fourth,v)) for v in ("20","25")]
+        self.ok(self.acct.post(sheets,json=dict(supervisor=sup,period_start="2026-11-02",period_end="2026-11-07",lines=split)))
+        entry = next(r for r in remaining() if r["id"]==fourth)
+        self.assertEqual((entry["paid"],entry["available"],entry["vpa"]),(5000,500,"fixture@upi"))
+        self.assertEqual(add("2026-11-06","5",**inline(fourth,"5")).status_code,400)
+        self.assertEqual(Decimal(sheet()["settlement"]["payable"]),165)
+
     def test_qr_register(self):
         url = "/api/supervisor-expenses"
         sid = self._sheet("QR Register")
