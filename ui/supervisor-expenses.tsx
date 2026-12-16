@@ -1,4 +1,4 @@
-import {ReviewPanel,LineTools,SheetFacts} from './review-flow';
+import {CompanyQrAmount,ReviewPanel,LineTools,SheetFacts} from './review-flow';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
 import {Plus,Download,Pencil,UsersRound,X,History,Upload,GitCompare,Printer} from 'lucide-react';
@@ -90,7 +90,7 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
   if(next)next.focus();
   else matrix.current?.querySelector<HTMLInputElement>('.bill-head.is-active input')?.focus();
  }
- const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}</td>:(
+ const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></td>:(
    <Cell key={l.id||l.key} className={Number(l.amounts[c])?"has-value":""}><input onFocus={compact?()=>setOpened({line:key(l),category:c}):undefined} onKeyDown={compact?enterDetails:undefined} aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
     {!compact&&renderDetails(l,i,c)}
    </Cell>
@@ -419,7 +419,7 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     </>:<><LinesGrid readonly heads={opts.form_heads} lines={visibleLines.map(x=>x.l)} categories={opts.categories}/>
     <details open><summary>Line checks and supporting bills</summary><div className="dt-wrap fs-sheet"><table className="dt" aria-label="Expense lines"><thead><tr><th>Date</th><th>Description</th>{used.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th><th>Check</th></tr></thead>
      <tbody>{visibleLines.map(({l,real,flags})=>{const extra=[l.details?.km&&l.details.km+' km'+(l.details?.tracko_km?` (Tracko ${l.details.tracko_km} km${l.details?.pay_km?`, paid on ${l.details.pay_km} km`:''})`:''),l.details?.qty&&'qty '+l.details.qty,l.details?.separate_auto&&'separate auto'].filter(Boolean).join(' · ');
-      return <tr key={l.id} className={real.length?'fs-flagged':''}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}<small>{[shortMode(l.payment_mode),extra,l.note].filter(Boolean).join(' · ')}</small><BillMark l={l} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/></td>{used.map((c:string)=><td key={c} className="num">{l.amounts[c]?inr(l.amounts[c]):''}{l.details?.cuts?.[c]&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}</td>)}<td className="num"><BillAmount line={l}/>{cutTotal(l)>0&&<small className="fs-red">− {inr(cutTotal(l))}{l.details?.cut_reason?' · '+l.details.cut_reason:''}</small>}</td>
+      return <tr key={l.id} className={real.length?'fs-flagged':''}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}<small>{[shortMode(l.payment_mode),extra,l.note].filter(Boolean).join(' · ')}</small><BillMark l={l} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/></td>{used.map((c:string)=><td key={c} className="num">{l.amounts[c]?inr(l.amounts[c]):''}{l.details?.cuts?.[c]&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></td>)}<td className="num"><BillAmount line={l}/>{cutTotal(l)>0&&<small className="fs-red">− {inr(cutTotal(l))}{l.details?.cut_reason?' · '+l.details.cut_reason:''}</small>}</td>
       <td className="fs-check">{real.length?real.map((t:string,k:number)=><span key={k} className="fs-flag">⚠ {t}</span>):<span className="fs-ok">✓ OK</span>}{flags.includes(ADV)&&<small className="muted">Paid in cash, not QR</small>}</td></tr>})}</tbody>
      <tfoot><tr><td></td><td><b>Sheet total</b></td>{used.map((c:string)=><td key={c} className="num"><b>{inr(s.category_totals[c])}</b></td>)}<td className="num"><b>{inr(s.total)}</b></td><td></td></tr></tfoot></table></div></details></>}
     <h3 className="mt">Category totals</h3>

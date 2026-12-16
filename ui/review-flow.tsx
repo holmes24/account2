@@ -11,6 +11,11 @@ import {BankForm,bankLabel} from './bank';
 export const when=(d?:string|null)=>{if(!d)return '—';const s=String(d);if(s.length<=10)return ddmmyyyy(s);const t=new Date(s);if(isNaN(t.getTime()))return ddmmyyyy(s);
  return t.toLocaleString('en-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).replace(',','')};
 const period=(r:any)=>`${ddmmyyyy(r.period_from)} to ${ddmmyyyy(r.period_to)}`;
+export function CompanyQrAmount({line,category}:any){
+ const paid=/company/i.test(line.payment_mode||'')?line.amounts[category]:line.details?.category_qr?.[category];
+ return Number(paid)>0?<small style={{display:'block',color:'#11675b',whiteSpace:'nowrap'}}>Company QR {inr(paid)}</small>:null;
+}
+
 const STAGE_HELP:any={'First check':'Accounts checks the sheet against the bills and the field data.','Second check':'A second person in Accounts checks it again.','Coordinator review':'The coordinator reviews it, or Accounts records what the coordinator said.','Signatory approval':'The authorised signatory approves it for payment.'};
 const KIND_TONE:any={Hold:'red',Pending:'amber','Rate change':'amber','Deduction to make':'amber','Reverse a deduction':'amber',Query:'blue',Other:'grey'};
 const late=(t:any)=>t&&t.late?<span className="pill red">Late: {t.working_days} working days</span>:t?<span className="pill grey">{t.working_days} working day{t.working_days===1?'':'s'} so far</span>:null;
@@ -49,7 +54,7 @@ export function ReviewPanel({entity,id,user,changed}:any){
      const cuts=(fixed&&proposal[decision])||patch.cuts||line.cuts;
      return Object.keys(line.amounts).map((category,i)=><tr key={line.id+category}>
       <td>{i===0&&<>{ddmmyyyy(line.date)}{coord?line.description:<input aria-label="Description" value={patch.description??line.description} onChange={e=>change(line,{description:e.target.value})}/>}</>}</td>
-      <td>{category}</td><td>{coord?line.amounts[category]:<input aria-label={category+' claimed'} type="number" min="0" step="0.01" value={(patch.amounts||line.amounts)[category]} onChange={e=>change(line,{amounts:{...line.amounts,...patch.amounts,[category]:e.target.value}})}/>}</td>
+      <td>{category}<CompanyQrAmount line={line} category={category}/></td><td>{coord?line.amounts[category]:<input aria-label={category+' claimed'} type="number" min="0" step="0.01" value={(patch.amounts||line.amounts)[category]} onChange={e=>change(line,{amounts:{...line.amounts,...patch.amounts,[category]:e.target.value}})}/>}</td>
       {recheck&&<><td>{proposal?proposal.accounts[category]||0:'—'}</td><td>{proposal?proposal.pc[category]||0:'—'}</td></>}
       <td><input aria-label={category+' deduction'} type="number" min="0" step="0.01" disabled={!!fixed} value={cuts[category]??''} placeholder="0" onChange={e=>change(line,{cuts:{...cuts,[category]:e.target.value}})}/></td>
      </tr>)

@@ -411,7 +411,9 @@ def state(db, u, entity, eid):
     editable, proposal = [], {}
     if entity == EXPENSE and (can["check"] or can["coordinator"]):
         lines, proposal = expense_review(db, eid)
-        editable = [dict(id=x["id"], date=x["date"], description=x["description"], amounts=x["amounts"], cuts=x["details"].get("cuts", {})) for x in lines]
+        editable = [dict(id=x["id"], date=x["date"], description=x["description"], amounts=x["amounts"],
+                         payment_mode=x["payment_mode"], details={"category_qr": x["details"].get("category_qr", {})},
+                         cuts=x["details"].get("cuts", {})) for x in lines]
     return dict(editable=editable, proposal=proposal, sheet=info, stages=plan, stage=at, timing=_late(db, info, at, since) if at else None,
                 remarks=remarks(db, entity, eid), open_remarks=open_remarks(db, entity, eid), can=can, kinds=REMARK_KINDS)
 

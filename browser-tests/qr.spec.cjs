@@ -23,4 +23,16 @@ test('QR register links a payment to an existing Xerox line',async({page})=>{
   await expect(page.getByRole('cell',{name:'Copies'})).toBeVisible();
   await page.getByRole('button',{name:'Against QR advance'}).click();
   await expect(page.getByRole('button',{name:'Record advance given'})).toBeEnabled();
+  const {id}=await sheet.json();
+  const submitted=await page.request.post('/api/supervisor-expenses/'+id+'/action',{data:{action:'Submit'}});
+  expect(submitted.ok()).toBe(true);
+  await page.reload();
+  await page.getByRole('button',{name:'QR payments',exact:true}).click();
+  await page.getByRole('button',{name:'#'+id+' · Submitted',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  for(const name of ['Expense sheet by date','Expense lines']){
+    await expect(dialog.getByRole('table',{name,exact:true}).getByText('Company QR ₹10',{exact:true})).toBeVisible();
+  }
+  await dialog.getByRole('button',{name:'Edit expense lines',exact:true}).click();
+  await expect(dialog.getByRole('cell',{name:/Xerox Company QR/}).first()).toBeVisible();
 });
