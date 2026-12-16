@@ -56,7 +56,7 @@ th{color:#53655a}
 .titleRow p,.muted{color:#5a6a61}
 /* Overview: tiles someone has to act on stand out in amber when they are not zero */
 .kpi.urgent{border-color:#efc56b;background:#fff8e6;box-shadow:inset 4px 0 #e0a526}
-.kpi.urgent b{color:#7a4d00}
+.kpi.urgent b,.kpi.urgent small{color:#7a4d00}
 .kpi .needs{display:inline-block;margin-left:6px;font-style:normal;font-size:.66rem;font-weight:700;letter-spacing:.03em;color:#7a4d00;background:#fbe3a9;border-radius:10px;padding:1px 6px;vertical-align:1px}
 /* Menu: fit every item on a laptop screen about 800 px tall, without scrolling the menu */
 @media (min-width:651px) and (max-height:900px){

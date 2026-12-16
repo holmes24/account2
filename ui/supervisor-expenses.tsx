@@ -1,7 +1,7 @@
 import {CompanyQrAmount,ReviewPanel,LineTools,SheetFacts} from './review-flow';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
-import {Plus,Download,Pencil,UsersRound,X,History,Upload,GitCompare,Printer} from 'lucide-react';
+import {Search,Plus,Download,Pencil,UsersRound,X,History,Upload,GitCompare,Printer} from 'lucide-react';
 import {api,sum,Modal} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
@@ -24,8 +24,69 @@ const STD_CATS=['Xerox','Travelling','Petrol','Water bottle','Auto','Hotel / Lod
 const bigAmounts=(lines:any[])=>lines.flatMap((l:any)=>Object.entries(l.amounts||{}).filter(([_c,v]:any)=>DEC.test(v)&&Number(v)>BIG).map(([c,v]:any)=>`₹${Number(v).toLocaleString('en-IN')} under ${c}${l.date?' on '+ddmmyyyy(l.date):''}`));
 const shortMode=(m:string)=>!m?'':/company/i.test(m)?'Paid by company QR':/^own/i.test(m)?'Paid by supervisor (QR/UPI)':m;
 
-/** The grid laid out like the paper form: one column per category, a row per dated item. */
-function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=false}:any){
+
+// Convert legacy line-wide choices only for categories already present at edit time.
+function categoryPayments(line:any){
+ if(!line.payment_mode)return line;
+ const details={...line.details},qr={...details.category_qr},modes={...details.category_modes};
+ for(const [name,value] of Object.entries(line.amounts)){
+  if(!Number(value))continue;
+  if(/company/i.test(line.payment_mode))qr[name]=value;
+  else if(!qr[name])modes[name]=line.payment_mode;
+ }
+ return {...line,payment_mode:'',details:{...details,category_qr:qr,category_modes:modes}};
+}
+
+const validMoney=(v:any)=>DEC.test(String(v))?String(v):'0';
+const qrTotal=(l:any)=>sum(Object.values(l.details?.category_qr||{}).map(validMoney));
+const balance=(amount:any,cut:any,qr:any)=>sum([validMoney(amount),'-'+validMoney(cut),'-'+validMoney(qr)]);
+
+function paymentIssue(l:any,c:string){
+ const amount=l.amounts[c],cut=l.details?.cuts?.[c],qr=l.details?.category_qr?.[c];
+ if((cut&&!DEC.test(cut))||(qr&&!DEC.test(qr)))return 'Use digits and a decimal point.';
+ if(Number(cut)>Number(amount))return 'Deduction exceeds the amount.';
+ if(Number(balance(amount,cut,qr))<0)return 'Company QR exceeds the amount after deductions.';
+ return '';
+}
+const paymentError=(lines:any[])=>lines.map((l,i)=>{
+ const c=Object.keys(l.amounts).find(c=>paymentIssue(l,c));
+ return c?'Line '+(i+1)+' · '+c+' · '+paymentIssue(l,c):'';
+}).find(Boolean);
+const invalidLines=(lines:any[])=>invalidAmounts(lines)||!!paymentError(lines);
+
+function ExpensePicker({rows,groups,selected,onAdd}:any){
+ const [term,setTerm]=useState('');
+ const [browse,setBrowse]=useState(false);
+ const q=term.trim().toLowerCase();
+ const available=rows.filter(r=>!selected.includes(r.key));
+ const matches=available.filter(r=>[r.key,r.label,r.hindi].join(' ').toLowerCase().includes(q))
+  .sort((a,b)=>Number(b.key.toLowerCase()===q)-Number(a.key.toLowerCase()===q));
+ const common=[...STD_CATS,'Medical','Train fare'].filter(c=>available.some(r=>r.key===c));
+ function choose(c:string){
+  setTerm('');setBrowse(false);onAdd(c);
+ }
+ const chip=(c:string)=><button key={c} type="button" aria-label={'Add '+c} onClick={()=>choose(c)}><Plus size={13}/>{c}</button>;
+ if(!available.length)return null;
+ return <div className="expense-picker">
+  <div className="picker-bar">
+   <label><Search size={15}/><input type="search" aria-label="Find expense head" placeholder="Search expenses to add" value={term}
+    onChange={e=>setTerm(e.target.value)} onKeyDown={e=>{
+     if(e.nativeEvent.isComposing)return;
+     if(e.key==='Escape'&&(term||browse)){e.preventDefault();e.stopPropagation();setTerm('');setBrowse(false)}
+     if(e.key==='Enter'){e.preventDefault();if(q&&matches.length)choose(matches[0].key)}
+    }}/></label>
+   <button type="button" className="textbtn" aria-expanded={browse} onClick={()=>{setTerm('');setBrowse(!browse)}}>{browse?'Show less':'Browse all'}</button>
+  </div>
+  {q?<div className="expense-chips">{matches.length?matches.map(r=>chip(r.key)):<span role="status">No more matching expenses. Check the rows above.</span>}</div>
+   :browse||!common.length?<div className="picker-groups">{Object.keys(groups).map((start,i,keys)=>{
+     const items=available.filter(r=>r.row>=Number(start)&&r.row<Number(keys[i+1]??Infinity));
+     return items.length?<section key={start}><strong>{groups[start]}</strong><div className="expense-chips">{items.map(r=>chip(r.key))}</div></section>:null;
+   })}</div>:<div className="expense-chips">{common.map(chip)}</div>}
+ </div>;
+}
+
+function LinesGrid({lines:sourceLines,set,categories,modes,period,suggest,heads,readonly=false}:any){
+ const lines=readonly?sourceLines:sourceLines.map(categoryPayments);
  const [query,search]=useState('');
  const [filled,filter]=useState(readonly);
  const matrix=React.useRef<HTMLDivElement>(null);
@@ -59,101 +120,133 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
  const upd=(i:number,patch:any)=>set(lines.map((l:any,j:number)=>j===i?{...l,...patch}:l));
  const totals=Object.fromEntries(order.map((c:string)=>[c,sum(lines.map((l:any)=>DEC.test(l.amounts?.[c]||'')?l.amounts[c]:'0'))]));
  const key=(l:any)=>l.id||l.key;
- const Cell=compact?"div":"td";
- const [opened,setOpened]=useState<{line:any,category:string}|null>(null);
+ const chosen=current?Object.keys(current.amounts):[];
+ function addHead(c:string){
+  upd(index,{amounts:{...current.amounts,[c]:''}});
+  requestAnimationFrame(()=>matrix.current?.querySelector<HTMLInputElement>('.quick-expense:last-child .claim-value')?.focus());
+ }
+ function removeHead(c:string){
+  const amounts={...current.amounts},details={...current.details};
+  delete amounts[c];
+  for(const field of ['cuts','category_modes','category_qr']){
+   details[field]={...details[field]};
+   delete details[field][c];
+  }
+  if(c==='Room accessories')delete details.qty;
+  if(c==='Auto')delete details.separate_auto;
+  if(c==='Petrol')for(const field of ['pay_km','tracko_km','km_note'])delete details[field];
+  if(KM_CATS.includes(c)&&!KM_CATS.some(k=>k in amounts))delete details.km;
+  upd(index,{amounts,details});
+ }
+ function deduction(l:any,i:number,c:string){
+  return <label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input aria-label={c+' deduction, line '+(i+1)} className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>;
+ }
  function renderDetails(l:any,i:number,c:string){
   const fields=<>
-    {(l.amounts?.[c]||l.details?.category_qr?.[c])&&!/company/i.test(l.payment_mode||'')&&<label className="fs-sub"><span>Company QR</span><input className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={l.details?.category_qr?.[c]||''} onChange={e=>upd(i,{details:{...l.details,category_qr:{...l.details?.category_qr,[c]:e.target.value.trim()}}})}/></label>}
     {KM_CATS.includes(c)&&(l.amounts?.[c]||(c==='Auto'&&l.details?.km&&!KM_CATS.some(k=>l.amounts?.[k])))&&<label className="fs-sub"><span>Km</span><input className={'num'+(!l.details?.km?' need':'')} inputMode="decimal" placeholder="km" value={l.details?.km||''} onChange={e=>upd(i,{details:{...l.details,km:e.target.value.trim()}})}/></label>}
     {c==='Petrol'&&l.amounts?.Petrol&&<><label className="fs-sub"><span>Tracko km</span><input className="num" inputMode="decimal" placeholder="Tracko" title="Distance shown in Tracko for this trip" value={l.details?.tracko_km||''} onChange={e=>upd(i,{details:{...l.details,tracko_km:e.target.value.trim()}})}/></label>
      <label className="fs-sub"><span>Km to pay</span><input className="num" inputMode="decimal" placeholder="if told" title="Only when you were told to pay on a different distance" value={l.details?.pay_km||''} onChange={e=>upd(i,{details:{...l.details,pay_km:e.target.value.trim()}})}/></label>
      {l.details?.pay_km&&<label className="fs-sub"><span>Who told</span><input placeholder="e.g. Nilesh sir, call 12/09" value={l.details?.km_note||''} onChange={e=>upd(i,{details:{...l.details,km_note:e.target.value}})}/></label>}</>}
     {QTY_CATS.includes(c)&&(l.amounts?.[c]||l.details?.qty)&&<label className="fs-sub"><span>Qty</span><input className="num" inputMode="decimal" placeholder="units" value={l.details?.qty||''} onChange={e=>upd(i,{details:{...l.details,qty:e.target.value.trim()}})}/></label>}
     {c==='Auto'&&l.amounts?.Auto&&<label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.separate_auto} onChange={e=>upd(i,{details:{...l.details,separate_auto:e.target.checked}})}/><span>Separate auto</span></label>}
-    {(l.amounts?.[c]||l.details?.cuts?.[c])&&<label className="fs-sub fs-cut" title="Amount you cut from this claim (marked in red on paper)"><span>Less</span><input className="num" inputMode="decimal" placeholder="0" value={l.details?.cuts?.[c]||''} onChange={e=>setCut(i,l,c,e.target.value.trim())}/>{Number(sug(l,c))>0&&!l.details?.cuts?.[c]&&<button type="button" className="textbtn small" title="Rate master suggests this cut" onClick={()=>setCut(i,l,c,String(sug(l,c)))}>{sug(l,c)}?</button>}</label>}
+    {!compact&&(l.amounts?.[c]||l.details?.cuts?.[c])&&deduction(l,i,c)}
   </>;
   return fields;
  }
- const active=current&&opened?.line===key(current)&&visible.some(r=>r.key===opened?.category&&(!filled||Number(current.amounts[r.key])))?opened?.category:null;
- const detailBar=React.useRef<HTMLDivElement>(null);
- function enterDetails(e:React.KeyboardEvent<HTMLInputElement>){
-  if(e.key!=='Enter'||e.nativeEvent.isComposing)return;
-  e.preventDefault();
-  const bar=detailBar.current;
-  (bar?.querySelector<HTMLInputElement>('input.need')||bar?.querySelector<HTMLInputElement>('input'))?.focus();
+ function paymentFields(l:any,i:number,c:string){
+  const details=l.details||{}, paid=details.category_qr?.[c]||'';
+  if(!compact&&!l.amounts[c]&&!paid)return null;
+  const company=modes.find((m:string)=>/company/i.test(m));
+  const mode=Number(paid)>0?company:details.category_modes?.[c]||'';
+  const partial=Number(paid)>0&&Number(balance(l.amounts[c],details.cuts?.[c],paid))>0;
+  function change(choice:string,value:string){
+   const qr={...details.category_qr},by={...details.category_modes};
+   if(value)qr[c]=value;else delete qr[c];
+   if(choice&&choice!==company)by[c]=choice;else delete by[c];
+   upd(i,{details:{...details,category_qr:qr,category_modes:by}});
+  }
+  return <div className={'expense-payment'+(Number(paid)>0?' is-qr':'')}>
+    <select title={c+" · Who paid"} aria-label={c+' who paid, line '+(i+1)} disabled={!l.amounts[c]&&!paid} value={partial?'split':mode} onChange={e=>{
+     const m=e.target.value;
+     const available=balance(l.amounts[c],details.cuts?.[c],0);
+     change(m,m===company&&Number(available)>0?available:'');
+    }}>
+     <option value="">Supervisor</option>
+     {partial&&<option value="split" disabled>Partial QR</option>}
+     {modes.map((m:string)=><option key={m} value={m}>{m===company?'Company QR':/^own/i.test(m)?'Own QR / UPI':shortMode(m)}</option>)}
+     {mode&&!modes.includes(mode)&&<option value={mode}>{mode}</option>}
+    </select>
+   <label title="Enter the amount paid by company QR. Leave blank for no QR payment."><span>{compact?'Company QR':'QR ₹'}</span><input disabled={!l.amounts[c]&&!paid} className="num" aria-label={c+' company QR, line '+(i+1)} inputMode="decimal" placeholder="0" value={paid} onChange={e=>change(mode,e.target.value.trim())}/></label>
+  </div>;
  }
- function advanceDetail(e:React.KeyboardEvent<HTMLDivElement>){
-  if(e.key!=='Enter'||e.nativeEvent.isComposing||!(e.target instanceof HTMLInputElement))return;
-  e.preventDefault();
-  const inputs=Array.from(e.currentTarget.querySelectorAll('input'));
-  const next=inputs[inputs.indexOf(e.target)+1];
-  if(next)next.focus();
-  else matrix.current?.querySelector<HTMLInputElement>('.bill-head.is-active input')?.focus();
+ function claim(l:any,i:number,c:string){
+  return <input placeholder="0" aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num claim-value'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>{
+     const value=e.target.value.trim(),details={...l.details,category_modes:{...l.details?.category_modes},category_qr:{...l.details?.category_qr}};
+     if(!value&&(!compact||!details.category_qr[c])){delete details.category_modes[c];delete details.category_qr[c]}
+     upd(i,{amounts:{...l.amounts,[c]:value},details});
+    }}/>
  }
  const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></td>:(
-   <Cell key={l.id||l.key} className={Number(l.amounts[c])?"has-value":""}><input onFocus={compact?()=>setOpened({line:key(l),category:c}):undefined} onKeyDown={compact?enterDetails:undefined} aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>upd(i,{amounts:{...l.amounts,[c]:e.target.value.trim()}})}/>
-    {!compact&&renderDetails(l,i,c)}
-   </Cell>
+   <td key={key(l)} className={Number(l.amounts[c])?"has-value":""}>
+    {claim(l,i,c)}
+    {paymentFields(l,i,c)}
+    {renderDetails(l,i,c)}
+   </td>
  );
  return <div className="expense-matrix" ref={matrix}>
   <div className="row gap wrap matrix-tools">
-   <strong>Expense lines</strong>
+   {!compact&&<strong>Expense lines</strong>}
    {compact&&document.fullscreenEnabled&&<button type="button" className="soft small" onClick={()=>expanded?document.exitFullscreen():matrix.current?.requestFullscreen()}>{expanded?'Back to bill':'Expand lines'}</button>}
    {!readonly&&!expanded&&<div className="entry-switch">{[true,false].map(mode=><button type="button" key={String(mode)} aria-pressed={compact===mode} onClick={()=>{setCompact(mode);search('');filter(false)}}>{mode?'Quick entry':'Full sheet'}</button>)}</div>}
-   <input aria-label="Find expense head" placeholder="Find an expense head…" value={query} onChange={e=>search(e.target.value)}/>
-   <label><input type="checkbox" checked={filled} onChange={e=>filter(e.target.checked)}/> Filled only</label>
+   {!compact&&<><input aria-label="Find expense head" placeholder="Find an expense head…" value={query} onChange={e=>search(e.target.value)}/>
+   <label><input type="checkbox" checked={filled} onChange={e=>filter(e.target.checked)}/> Filled only</label></>}
    {!readonly&&<>{!compact&&<label><input type="checkbox" checked={legacy} onChange={e=>showLegacy(e.target.checked)}/> Additional heads</label>}
     <button type="button" className="soft small" onClick={add}><Plus size={14}/>Add line</button></>}
-   <b>{inr(sum(lines.map(lineTotal)))}</b>
+   {(!compact||lines.length>1)&&<b>Sheet total {inr(sum(lines.map(lineTotal)))}</b>}
   </div>
   {compact?<div className="bill-entry">
+   {lines.length>1&&<div className="bill-line-tabs" role="group" aria-label="Switch expense line">
+    {lines.map((l,i)=><button type="button" key={key(l)} aria-pressed={index===i} title={l.description||undefined} onClick={()=>selectLine(i)}>
+     Line {i+1}{l.date?' · '+ddmmyyyy(l.date):''} · {inr(lineTotal(l))}
+    </button>)}
+   </div>}
    {current?<React.Fragment key={key(current)}>
-    <div className="bill-line">
-     <select aria-label="Expense line" value={index} onChange={e=>selectLine(Number(e.target.value))}>
-      {lines.map((l,i)=><option key={key(l)} value={i}>Line {i+1} · {l.date?ddmmyyyy(l.date):'No date'} · {inr(lineTotal(l))} {l.description}</option>)}
-     </select>
-     <span>Submitted <b>{inr(lineTotal(current))}</b></span>
-     <span>Deductions <b>{inr(cutTotal(current))}</b></span>
-     <button type="button" className="textbtn" onClick={()=>set(lines.filter((_,i)=>i!==index))}>Remove line</button>
-    </div>
     <div className="bill-meta">
      <label>Date<input type="date" aria-label={'Date, line '+(index+1)} min={period?.[0]} max={period?.[1]} value={current.date} onChange={e=>upd(index,{date:e.target.value})}/></label>
      <label>Description<input aria-label={'Description, line '+(index+1)} placeholder="Route or purpose" value={current.description} onChange={e=>upd(index,{description:e.target.value})}/></label>
-     <label>Who paid<input list="fs-modes" placeholder="Choose or type" value={current.payment_mode||''} onChange={e=>upd(index,{payment_mode:e.target.value})}/></label>
      <label>Remarks<input value={current.note||''} onChange={e=>upd(index,{note:e.target.value})}/></label>
      <label>Narration<input value={current.details?.narration||''} onChange={e=>upd(index,{details:{...current.details,narration:e.target.value}})}/></label>
-     <label>Deduction reason<input value={current.details?.cut_reason||''} onChange={e=>upd(index,{details:{...current.details,cut_reason:e.target.value}})}/></label>
+     {(Number(cutTotal(current))>0||current.details?.cut_reason)&&<label>Deduction reason<input value={current.details?.cut_reason||''} onChange={e=>upd(index,{details:{...current.details,cut_reason:e.target.value}})}/></label>}
      <label><input type="checkbox" checked={!!current.details?.bill_pending} onChange={e=>upd(index,{details:{...current.details,bill_pending:e.target.checked}})}/> Bill to come</label>
+     {lines.length>1&&<button type="button" className="textbtn danger" onClick={()=>set(lines.filter((_,i)=>i!==index))}>Remove line</button>}
     </div>
-    <div className="expense-strip" ref={detailBar} onKeyDown={advanceDetail}>
-     <strong>{active||'Quick entry'}</strong>
-     {active&&(current.amounts[active]||current.details?.cuts?.[active]||current.details?.category_qr?.[active]||(active==='Room accessories'&&current.details?.qty)||(active==='Auto'&&current.details?.km&&!current.amounts.Petrol))
-      ?renderDetails(current,index,active)
-      :<span>Type an amount. Tab moves to the next expense. Enter opens its details.</span>}
+    {chosen.length>0&&<div className="quick-list">
+     <div className="quick-labels" aria-hidden="true"><span>Expense</span><span>Amount (₹)</span><span>Less (₹)</span><span>Who paid</span><span>Company QR (₹)</span><span>Balance</span></div>
+     {chosen.map(c=>{
+      const amount=current.amounts[c],cut=current.details?.cuts?.[c],qr=current.details?.category_qr?.[c];
+      const net=balance(amount,cut,qr);
+      const problem=paymentIssue(current,c);
+      return <div className="quick-expense" key={c}>
+       <div className="quick-fields">
+        <strong>{c}</strong>
+        <label><span>Amount (₹)</span>{claim(current,index,c)}</label>
+        {deduction(current,index,c)}
+        {paymentFields(current,index,c)}
+        <b className="quick-net"><span>Balance </span>{problem?'—':inr(net)}</b>
+        <button type="button" className="remove-head" title={'Remove '+c} aria-label={'Remove '+c} onClick={()=>removeHead(c)}><X size={16}/></button>
+       </div>
+
+       {(KM_CATS.includes(c)||QTY_CATS.includes(c))&&<div className="quick-extra">{renderDetails(current,index,c)}</div>}
+      </div>;
+     })}
+    </div>}
+    <ExpensePicker rows={rows} groups={groups} selected={chosen} onAdd={addHead}/>
+    <div className="bill-line">
+     <span>Submitted <b>{inr(lineTotal(current))}</b></span>
+     <span>Deductions <b>{inr(cutTotal(current))}</b></span>
+     <span>Company QR <b>{inr(qrTotal(current))}</b></span>
+     <span>Balance before advances <b>{invalidLines([current])?'—':inr(balance(lineTotal(current),cutTotal(current),qrTotal(current)))}</b></span>
     </div>
-    <div className="bill-columns">
-    {[[10,14,32],[21,41],[35,61],[45]].map(column=><div key={column[0]}>
-    {column.map(start=>{
-     const starts=Object.keys(groups).map(Number);
-     const i=starts.indexOf(start);
-     const items=visible.filter(r=>r.row>=start&&r.row<(starts[i+1]??Infinity)&&(!filled||Number(current.amounts[r.key])));
-     if(!items.length)return null;
-     return <section className="bill-group" key={start}>
-     <h4>{groups[start]}</h4>
-     <div className="bill-heads">
-     {items.map(r=><div className={'bill-head'+(active===r.key?' is-active':'')} key={r.key}>
-      <span title={[r.label,r.hindi].join(' · ')}>{r.key}
-       {current.amounts[r.key]&&KM_CATS.includes(r.key)&&!current.details?.km&&<small className="km-warning"> · km missing</small>}
-       {Number(current.details?.category_qr?.[r.key])>0&&<small> · QR {inr(current.details.category_qr[r.key])}</small>}
-       {Number(current.details?.cuts?.[r.key])>0&&<small className="fs-red"> · −{inr(current.details.cuts[r.key])}</small>}
-      </span>{renderAmount(current,index,r.key)}
-     </div>)}
-     </div>
-     </section>
-    })}
-    </div>)}
-    </div>
-    {!visible.some(r=>!filled||Number(current.amounts[r.key]))&&<p>No matching expenses on this line. <button type="button" className="textbtn" onClick={()=>{search('');filter(false)}}>Show all</button></p>}
    </React.Fragment>:<p>Use Add line to enter an expense.</p>}
   </div>:<div className="matrix-scroll" ref={wrap}>
    <table aria-label="Expense sheet by date">
@@ -170,7 +263,6 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
     </React.Fragment>)}
     {!visible.length&&<tr><td colSpan={lines.length+2}>No matching expense heads</td></tr>}
     <tr><th>Remarks <small>अन्य खर्चों के लिए टिप्पणी</small></th>{lines.map((l,i)=><td key={key(l)}>{readonly?l.note:<><input aria-label={'Notes, line '+(i+1)} value={l.note} onChange={e=>upd(i,{note:e.target.value})}/><label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.bill_pending} onChange={e=>upd(i,{details:{...l.details,bill_pending:e.target.checked}})}/>Bill to come</label></>}</td>)}<td/></tr>
-    <tr><th>Who paid</th>{lines.map((l,i)=><td key={key(l)}>{readonly?shortMode(l.payment_mode):<input aria-label={'Who paid, line '+(i+1)} list="fs-modes" value={l.payment_mode} onChange={e=>upd(i,{payment_mode:e.target.value})}/>}</td>)}<td/></tr>
     {!readonly&&<tr><th>Narration</th>{lines.map((l,i)=><td key={key(l)}><input aria-label={'Narration, line '+(i+1)} value={l.details?.narration||''} onChange={e=>upd(i,{details:{...l.details,narration:e.target.value}})}/></td>)}<td/></tr>}
     <tr><th>Deductions</th>{lines.map((l,i)=><td key={key(l)}>{cutTotal(l)>0&&<><b className="fs-red">− {inr(cutTotal(l))}</b>{!readonly&&<input placeholder="Reason" value={l.details.cut_reason||''} onChange={e=>upd(i,{details:{...l.details,cut_reason:e.target.value}})}/>}</>}</td>)}<td>{inr(sum(lines.map(cutTotal)))}</td></tr>
     </tbody>
@@ -178,9 +270,9 @@ function LinesGrid({lines,set,categories,modes,period,suggest,heads,readonly=fal
    </table>
   </div>}
   {!readonly&&<>
+  {paymentError(lines)&&<p role="alert" className="error">{paymentError(lines)}</p>}
   {invalidAmounts(lines)&&<p role="alert" className="error">Enter amounts using digits and a decimal point, for example 35.50. Totals exclude entries marked invalid.</p>}
-  <p className="muted small">Under each amount, <b>Less</b> is your deduction on it (the red cut on paper), for example 24 on an auto claim of 60. Petrol and Auto also get a <b>Km</b> box for the Tracko-field distance; room accessories get a <b>Qty</b> box. Where Rate master suggests a cut, it shows as a small number with a question mark: press it to use it. Only the deductions you enter reduce the payable.</p>
-  <datalist id="fs-modes">{modes.map((m:string)=><option key={m} value={m}/>)}</datalist>
+  <p className="muted small">Choose <b>Company QR</b> for full payment or enter the exact QR amount for a split. <b>Less</b> deducts from the claim. Select a suggested deduction to apply it.</p>
   </>}
  </div>;
 }
@@ -278,7 +370,7 @@ function BillForm({opts,close,saved,preset}:any){
    <LinesGrid heads={opts.form_heads} lines={lines} set={setLines} categories={opts.categories} modes={opts.payment_modes} period={[p.period_start,p.period_end]}/>
    <ErrorText e={err}/>
   </div>
-  <footer><button className="soft" onClick={close}>Cancel</button><button className="primary" disabled={busy||invalidAmounts(lines)} onClick={save}>{busy?'Saving…':existing||(overlaps.length&&into!=='separate')?'Add to existing sheet':'Save sheet'}</button></footer>
+  <footer><button className="soft" onClick={close}>Cancel</button><button className="primary" disabled={busy||invalidLines(lines)} onClick={save}>{busy?'Saving…':existing||(overlaps.length&&into!=='separate')?'Add to existing sheet':'Save sheet'}</button></footer>
  </Modal>;
 }
 
@@ -382,7 +474,7 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     <LinesGrid heads={opts.form_heads} lines={edit.lines} set={(l:any)=>Ed({...edit,lines:l})} categories={opts.categories} modes={opts.payment_modes} period={[edit.h.period_start,edit.h.period_end]} suggest={suggest}/>
     {Object.keys(suggest).length>0&&<button className="soft small" onClick={()=>Ed({...edit,lines:edit.lines.map((l:any)=>{const g=suggest[l.id];if(!g)return l;const cuts={...(l.details?.cuts||{})};Object.entries(g).forEach(([c,v]:any)=>{if(!cuts[c])cuts[c]=String(v)});return {...l,details:{...l.details,cuts,cut_reason:l.details?.cut_reason||'As per Rate master'}}})})}>Use all Rate master suggestions</button>}
     <ErrorText e={e2}/>
-    <div className="row gap mt"><button className="primary" disabled={invalidAmounts(edit.lines)} onClick={saveEdit}>Save changes</button><button className="soft" onClick={()=>{Ed(null);E2('')}}>Cancel</button></div>
+    <div className="row gap mt"><button className="primary" disabled={invalidLines(edit.lines)} onClick={saveEdit}>Save changes</button><button className="soft" onClick={()=>{Ed(null);E2('')}}>Cancel</button></div>
    </>:<>
     {canWrite&&s.pay?.status!=='Draft'&&<div className="row gap" style={{marginBottom:12,alignItems:'center'}}>
      <a className="soft" href={`/api/supervisor-expenses/${id}/xlsx`}><Download size={14}/>Download Excel</a><a className="soft" target="_blank" rel="noopener" href={`/api/supervisor-expenses/${id}/print`}><Printer size={14}/>Print sheet</a>
@@ -411,12 +503,12 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     {lineFilter!=='all'&&!visibleLines.length&&<p role="status">No lines match this filter.</p>}
     {canWrite&&s.pay?.status==='Draft'&&lineFilter==='all'?<>
      <LinesGrid heads={opts.form_heads} lines={draftLines||s.lines} set={DraftLines} categories={opts.categories} modes={opts.payment_modes} period={[s.period_start,s.period_end]} suggest={suggest}/>
-     <ErrorText e={lineError}/><div className="row gap mt"><button className="primary" onClick={saveLines}>Save expense lines</button></div>
+     <ErrorText e={lineError}/><div className="row gap mt"><button className="primary" disabled={invalidLines(draftLines||s.lines)} onClick={saveLines}>Save expense lines</button></div>
      {(s.lines||[]).length>0&&<details className="mt" open={(s.lines||[]).some((l:any)=>l.details?.bill_faulty||l.details?.narration)}><summary><b>Bill checks: mark a bill faulty or add a narration</b> <span className="muted small">(saved lines only: press Save expense lines first if you changed anything above; amounts are not changed here)</span></summary>
       <div className="dt-wrap"><table className="dt"><thead><tr><th>Date</th><th>Description</th><th className="num">Total</th><th>Bill check</th></tr></thead><tbody>
        {(s.lines||[]).map((l:any)=><tr key={l.id}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}</td><td className="num">{inr(l.total)}</td><td><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite} changed={async()=>{await load();changed()}}/></td></tr>)}
       </tbody></table></div></details>}
-    </>:<><LinesGrid readonly heads={opts.form_heads} lines={visibleLines.map(x=>x.l)} categories={opts.categories}/>
+    </>:<><LinesGrid key="review" readonly heads={opts.form_heads} lines={visibleLines.map(x=>x.l)} categories={opts.categories}/>
     <details open><summary>Line checks and supporting bills</summary><div className="dt-wrap fs-sheet"><table className="dt" aria-label="Expense lines"><thead><tr><th>Date</th><th>Description</th>{used.map((c:string)=><th key={c} className="num">{c}</th>)}<th className="num">Total</th><th>Check</th></tr></thead>
      <tbody>{visibleLines.map(({l,real,flags})=>{const extra=[l.details?.km&&l.details.km+' km'+(l.details?.tracko_km?` (Tracko ${l.details.tracko_km} km${l.details?.pay_km?`, paid on ${l.details.pay_km} km`:''})`:''),l.details?.qty&&'qty '+l.details.qty,l.details?.separate_auto&&'separate auto'].filter(Boolean).join(' · ');
       return <tr key={l.id} className={real.length?'fs-flagged':''}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}<small>{[shortMode(l.payment_mode),extra,l.note].filter(Boolean).join(' · ')}</small><BillMark l={l} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/></td>{used.map((c:string)=><td key={c} className="num">{l.amounts[c]?inr(l.amounts[c]):''}{l.details?.cuts?.[c]&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></td>)}<td className="num"><BillAmount line={l}/>{cutTotal(l)>0&&<small className="fs-red">− {inr(cutTotal(l))}{l.details?.cut_reason?' · '+l.details.cut_reason:''}</small>}</td>
@@ -565,7 +657,8 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
  const historyCount=uploads.length-pendingUploads.length;
  const refresh=async()=>{await Promise.all([load(),loadOpts(),loadUps()])};
  const [queue,setQueue]=useState('all');
- const base=(list?.items||[]).filter((x:any)=>!st||x.state===st);
+ const [includeArchived,setIncludeArchived]=useState(false);
+ const base=(list?.items||[]).filter((x:any)=>(includeArchived||!x.archived_in_register)&&(!st||x.state===st));
  const queueRows=(key:string)=>key==='all'?base:base.filter(x=>x[key]>0);
  const items=queueRows(queue);
  const openReview=(r:any)=>M({type:'sheet',id:r.id,initialLines:['flagged','bills_awaited'].includes(queue)?queue:'all'});
@@ -609,6 +702,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
    <div className="row gap" style={{marginBottom:10}}>
     <L label="Project Coordinator (PC)"><input list="fs-pcs" value={pc} onChange={e=>Pc(e.target.value)} placeholder="All PCs — type a name"/></L>
     <L label="Approval / payment"><select value={st} onChange={e=>St(e.target.value)}><option value="">All</option>{['Draft','Waiting for approval','Unpaid','Part paid','Paid','Rejected'].map(x=><option key={x} value={x}>{STATE_LABEL[x]}</option>)}</select></L>
+    {list?.items?.some((x:any)=>x.archived_in_register)&&<label><input type="checkbox" checked={includeArchived} onChange={e=>setIncludeArchived(e.target.checked)}/> Show archived sheets</label>}
     <span className="muted small" style={{alignSelf:'end'}}>{items.length} sheet{items.length===1?'':'s'} · claimed {inr(total)} · payable to supervisors {inr(payable)}</span>
    </div>
    <div className="reviewQueue" role="group" aria-label="Expense review queues">{REVIEW_QUEUES.map(({key,label})=><button key={key} aria-pressed={queue===key} onClick={()=>setQueue(key)}><span>{label}</span><strong>{list?queueRows(key).length:'…'}</strong></button>)}</div>
@@ -678,13 +772,17 @@ function BillUpload({opts,close,saved,current}:any){
  const [files,F]=useState<File[]>([]),[err,E]=useState(''),[done,D]=useState(0),[busy,B]=useState(false);
  const go=async()=>{E('');if(!who.name.trim()){E("Type the field supervisor's name (or pick a supervisor in the list beside “Upload bill photos” first).");return}if(!files.length){E('Choose the bill photos.');return}
   B(true);let sup='';try{sup=String((await resolveWho(who)).supervisor)}catch(x:any){E(x.message);B(false);return}
-  let n=0,dup=0,added=0;const dups:string[]=[],failures:string[]=[];for(const f of files){const fd=new FormData();fd.append('supervisor',sup);fd.append('auto',String(auto));fd.append('file',f);
-   try{const r=await api('supervisor-expenses/bills',fd);if(r.added)added++;if(r.duplicate){dup++;dups.push(r.where||f.name)}}catch(x:any){failures.push(`${f.name}: ${x.message}`)}n++;D(n)}
-  B(false);saved(Number(sup),dup,dups,added,n-dup-added-failures.length,failures)};
+  let n=0,dup=0,added=0;const destinations=new Map<number,any>();const dups:string[]=[],failures:string[]=[];for(const f of files){const fd=new FormData();fd.append('supervisor',sup);fd.append('auto',String(auto));fd.append('file',f);
+   try{const r=await api('supervisor-expenses/bills',fd);if(r.added){added++;destinations.set(r.added.sheet,r.added)}if(r.duplicate){dup++;dups.push(r.where||f.name)}}catch(x:any){failures.push(`${f.name}: ${x.message}`)}n++;D(n)}
+  B(false);saved(Number(sup),dup,dups,added,n-dup-added-failures.length,failures,auto,Array.from(destinations.values()))};
  return <Modal title="Upload bill photos" sub="Photos of tickets, receipts and app screenshots sent by one supervisor. Check the supervisor before uploading. Only draft sheets can receive new entries." onClose={close} wide>
   <div className="pad">
    <WhoFields opts={opts} who={who} set={Who} withContact={false}/>
-   <div className="fields six"><label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Add clear receipts to the matching draft automatically</label>
+   <div style={{margin:"12px 0"}}>
+    <label><input type="checkbox" disabled={busy} checked={auto} onChange={e=>setAuto(e.target.checked)}/> Add bills directly to Supervisor expenses</label>
+    <div className="muted small" style={{marginLeft:22}}>{auto?'Clear bills update the matching draft or create a new one. Only uncertain bills need review.':'All bills wait for you to click Add to sheet.'}</div>
+   </div>
+   <div className="fields six">
    <L label="Bill photos (you can choose many at once)" wide><input type="file" multiple accept="image/*,.pdf" onChange={e=>F(Array.from(e.target.files||[]))}/></L></div>
    {busy&&<Note>Reading photo {Math.min(done+1,files.length)} of {files.length}… each takes a few seconds.</Note>}
    <ErrorText e={err}/>
@@ -705,7 +803,7 @@ function BillCard({b,opts,drafts,awaited,changed}:any){
  return <div className="billcard">
   <button className="billthumb" onClick={()=>Big(true)} title="Open the photo large">{/\.pdf$/i.test(b.name)?<span>PDF</span>:<img src={src} alt={b.name} loading="lazy"/>}</button>
   <div className="billform">
-   <div className="billhead"><b>{b.sup_name}</b><small>{b.name}</small>{g.whole_sheet?<span className="pill amber">This is a whole expense sheet</span>:b.readable?<span className="pill good">Read from photo, please check</span>:<span className="pill amber">Could not read, type the figures</span>}</div>
+   <div className="billhead"><b>{b.sup_name}</b><small>{b.name}</small>{g.whole_sheet?<span className="pill amber">This is a whole expense sheet</span>:!g.amount?<span className="pill amber">Check amount</span>:b.readable?<span className="pill good">Read from photo, please check</span>:<span className="pill amber">Could not read, type the figures</span>}</div>
    {g.whole_sheet&&<Note>This photo is a filled-in expense form with many lines. Type it in with “Enter bill” at the top of this page, then press “Don't add” here and write “typed in with Enter bill”.</Note>}
    <div className="fields billfields">
     <L label="Date on bill"><input type="date" value={f.date} onChange={e=>F({...f,date:e.target.value})}/></L>
@@ -716,6 +814,7 @@ function BillCard({b,opts,drafts,awaited,changed}:any){
     <L label="Add to sheet"><select value={target} onChange={e=>F({...f,into_sheet:e.target.value})}>{drafts.map((d:any)=><option key={d.id} value={d.id}>Draft {ddmmyyyy(d.period_start)} – {ddmmyyyy(d.period_end)}</option>)}<option value="new">New sheet for this expense period</option>
      {awaited.length>0&&<optgroup label="Bill for an expense already entered (waiting for its bill)">{awaited.map((a:any)=><option key={a.id} value={'line:'+a.id}>{ddmmyyyy(a.date)} · {a.description||a.categories} · {inr(a.total)} ({a.state})</option>)}</optgroup>}</select></L>
    </div>
+   {g.review_reason&&<Note>{g.review_reason}</Note>}
    {late&&<Note>This photo is filed as the bill for that expense. Its amount and any approval or payment stay as they are; the fields above are not used.</Note>}
    <ErrorText e={err}/>
    {skip===null?<div className="row gap"><button className="primary small" onClick={add}><Plus size={13}/>{late?'File as its bill':'Add to sheet'}</button><button className="soft small" onClick={()=>S('')}>Don't add</button></div>
@@ -726,6 +825,7 @@ function BillCard({b,opts,drafts,awaited,changed}:any){
 }
 
 export function BillPhotos({opts,canWrite,changed,open}:any){
+ const [destinations,setDestinations]=useState<any[]>([]);
  const [sup,Sup]=useState(0),[up,Up]=useState(false),[note,N]=useState('');
  const [list,err,load]=useLoad<any>('supervisor-expenses/bills'+(sup?'?supervisor='+sup:''),[sup]);
  const [aw,,loadAw]=useLoad<any>('supervisor-expenses/bills-awaited'+(sup?'?supervisor='+sup:''),[sup]);
@@ -738,19 +838,20 @@ export function BillPhotos({opts,canWrite,changed,open}:any){
  useEffect(()=>{sups.forEach(s=>{if(!drafts[s])api(`supervisor-expenses/bills/drafts?supervisor=${s}`).then(r=>setDrafts((d:any)=>({...d,[s]:r.items}))).catch(()=>{})})},[list]);
  const refresh=async()=>{setDrafts({});await Promise.all([load(),loadAw()]);changed&&changed()};
  return <Section title="Bill photos from supervisors" sub="Upload the photos a supervisor sends on WhatsApp (tickets, receipts, app screenshots). Clear receipts can go directly to drafts. Review uncertain amounts, dates, QR payments and PDFs here."
-  actions={<>{canWrite&&<button className="primary" onClick={()=>Up(true)}><Upload size={15}/>Upload bill photos</button>}<select value={sup} onChange={e=>Sup(Number(e.target.value))} aria-label="Supervisor"><option value={0}>All supervisors</option>{opts.supervisors.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></>}>
+  actions={<>{canWrite&&<button className="primary" onClick={()=>Up(true)}><Upload size={15}/>Upload bill photos</button>}<select value={sup} onChange={e=>{Sup(Number(e.target.value));N("");setDestinations([])}} aria-label="Supervisor"><option value={0}>All supervisors</option>{opts.supervisors.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></>}>
   <ErrorText e={err}/>{note&&<Note>{note}</Note>}
+  {open&&destinations.map(d=><button key={d.sheet} type="button" className="soft small" onClick={()=>open(d.sheet)}>Open expense sheet · {ddmmyyyy(d.start)} – {ddmmyyyy(d.end)}</button>)}
   {awaited.length>0&&<details className="billdone" open><summary><b>Bills still awaited ({awaited.length})</b> · expenses entered or paid before their bill came</summary>
    <DataTable search={false} rows={awaited} onRow={open?(r:any)=>open(r.sheet):undefined} cols={[{key:'name',label:'Supervisor',render:(r:any)=><>{r.name}<small>{r.supervisor_code}</small></>},{key:'date',label:'Expense date',date:true},
     {key:'description',label:'For',render:(r:any)=><>{r.description||'—'}<small>{r.categories}{r.note?' · '+r.note:''}</small></>},{key:'total',label:'Amount',money:true},{key:'state',label:'Sheet',render:(r:any)=><>{r.state}<small>{ddmmyyyy(r.period_start)} – {ddmmyyyy(r.period_end)}</small></>},
     {key:'days',label:'Waiting',render:(r:any)=><span className={r.days>7?'warn':''}>{r.days} day{r.days===1?'':'s'}</span>,num:true}]}/>
    <p className="muted small">When the bill comes, upload its photo and choose the expense under “Bill for an expense already entered”, or open the sheet and press “Bill received” on the line.</p></details>}
-  {todo.length?<div className="billlist">{todo.map((b:any)=><BillCard key={b.id} b={b} opts={opts} drafts={drafts[b.supervisor]||[]} awaited={awaited.filter((a:any)=>a.supervisor===b.supervisor)} changed={refresh}/>)}</div>
+  {todo.length?<div className="billlist">{todo.map((b:any)=><BillCard key={b.id+":"+JSON.stringify(b.guess)} b={b} opts={opts} drafts={drafts[b.supervisor]||[]} awaited={awaited.filter((a:any)=>a.supervisor===b.supervisor)} changed={refresh}/>)}</div>
    :<p className="muted">{items.length?'All photos are dealt with.':'No bill photos yet. Press “Upload bill photos” when a supervisor sends photos instead of a filled paper form.'}</p>}
   {done.length>0&&<details className="billdone"><summary>{done.length} photo{done.length===1?'':'s'} already dealt with</summary>
    <DataTable search={false} rows={done} cols={[{key:'sup_name',label:'Supervisor'},{key:'name',label:'Photo',render:(r:any)=><a href={`/api/supervisor-expenses/bills/${r.id}/file`} target="_blank" rel="noopener">{r.name}</a>},
     {key:'status',label:'What happened',render:(r:any)=>r.status==='Added'?<span>Added to sheet {ddmmyyyy(r.period_start)} – {ddmmyyyy(r.period_end)}</span>:<span>Not added: {r.note}{canWrite&&<button className="textbtn small" onClick={async()=>{await api(`supervisor-expenses/bills/${r.id}/reopen`,{});refresh()}}>Check again</button>}</span>},
     {key:'done_at',label:'When',render:(r:any)=>stamp(r.done_at)}]}/></details>}
-  {up&&<BillUpload opts={opts} current={sup} close={()=>Up(false)} saved={(s:number,dup:number,dups:string[]=[],added:number,pending:number,failures:string[])=>{Up(false);Sup(s);N(`${added} added to drafts · ${pending} to check. `+failures.join(' ')+(dup?`${dup===1?'This photo was':dup+' photos were'} not uploaded again, because FieldLedger already has ${dup===1?'it':'them'}. `+dups.join(' '):''));refresh()}}/>}
+  {up&&<BillUpload opts={opts} current={sup} close={()=>Up(false)} saved={(s:number,dup:number,dups:string[]=[],added:number,pending:number,failures:string[],automatic:boolean,targets:any[])=>{setDestinations(targets);Up(false);Sup(s);N(`${automatic?"Automatic entry":"Manual review"} · ${added} added to Supervisor expenses · ${pending} to check. `+failures.join(' ')+(dup?`${dup===1?'This photo was':dup+' photos were'} not uploaded again, because FieldLedger already has ${dup===1?'it':'them'}. `+dups.join(' '):''));refresh()}}/>}
  </Section>;
 }

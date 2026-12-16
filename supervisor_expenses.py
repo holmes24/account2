@@ -88,6 +88,9 @@ CREATE TABLE IF NOT EXISTS fs_supervisor(id INTEGER PRIMARY KEY, code TEXT NOT N
   ulb TEXT NOT NULL DEFAULT '', pc INTEGER REFERENCES fs_pc, external_id TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   created TEXT NOT NULL, modified TEXT NOT NULL, archived TEXT);
 CREATE TABLE IF NOT EXISTS fs_cycle(scope TEXT PRIMARY KEY, start TEXT NOT NULL, end TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fs_sheet_archive(
+ sheet INTEGER PRIMARY KEY REFERENCES fs_expense_sheet(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, archived_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fs_expense_sheet(id INTEGER PRIMARY KEY, supervisor INTEGER NOT NULL REFERENCES fs_supervisor,
   period_start TEXT NOT NULL, period_end TEXT NOT NULL, submitted_on TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   ulb TEXT NOT NULL DEFAULT '', pc_name TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1,
@@ -392,6 +395,12 @@ def _details(d):
         if note:
             out["bill_note"] = note
     # The accountant's cut on an amount, as marked in red on the paper sheet: {"Auto": "24"}.
+    modes = d.get("category_modes") or {}
+    require(isinstance(modes, dict), "Check the payment modes.")
+    if modes:
+        require(all(c in CATEGORIES and isinstance(m,str) and not company_paid(m) for c,m in modes.items()),
+                "Record company QR as an amount under the expense.")
+        out["category_modes"] = {c:clean(m,100) for c,m in modes.items() if m}
     qr = d.get("category_qr") or {}
     require(isinstance(qr, dict), "Company QR amounts are not valid.")
     paid = {c: fmt(amount(v)) for c, v in qr.items() if v not in ("", None)}
@@ -428,6 +437,7 @@ def _line(p, period):
     require(start <= when <= end, f"The line dated {_ddmm(when)} is outside the expense period {_ddmm(start)} to {_ddmm(end)}. "
                                   "Check the date on the paper sheet (a wrong month is a common slip).")
     details = _details(p.get("details") or {})
+    require(all(c in amounts for c in details.get("category_modes", {})), "Check payment modes for removed expenses.")
     for category, paid in details.get("category_qr", {}).items():
         require(not company_paid(p.get("payment_mode")), "Choose either a whole-line QR payment or individual category QR amounts.")
         available = Decimal(amounts.get(category, "0")) - Decimal(details.get("cuts", {}).get(category, "0"))
@@ -456,6 +466,19 @@ def _history(db, u, sid, version, event, detail):
     audit(db, u["id"], event, "fs_expense_sheet", sid, detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)[:1000])
 
 
+def payment_summary(line):
+    details = line.get("details") or {}
+    parts = [line.get("payment_mode") or ""]
+    for category in line["amounts"]:
+        paid = details.get("category_qr", {}).get(category)
+        mode = details.get("category_modes", {}).get(category)
+        if paid and Decimal(paid)>0:
+            parts.append(f"{category}: Company QR ₹{paid}")
+        elif mode:
+            parts.append(f"{category}: {mode}")
+    return ", ".join(filter(None,parts))
+
+
 def _describe(line):
     cuts = (line.get("details") or {}).get("cuts") or {}
     parts = ", ".join(f"{k} {v}" + (f" less {cuts[k]}" if k in cuts else "") for k, v in line["amounts"].items())
@@ -482,10 +505,14 @@ def _find_sheet(db, supervisor, start, end):
     return dict(r) if r else None
 
 
+ACTIVE_SHEET = ("NOT EXISTS (SELECT 1 FROM fs_sheet_archive ar WHERE ar.sheet=fs_expense_sheet.id "
+                "AND ar.version=fs_expense_sheet.version)")
+
+
 def overlapping(db, supervisor, start, end, exclude=None):
     """The supervisor's other sheets whose expense period shares at least one day with start..end."""
     return rows(db, "SELECT id,version,period_start,period_end FROM fs_expense_sheet WHERE supervisor=? AND period_start<=? AND period_end>=? "
-                    "AND NOT (period_start=? AND period_end=?) AND id!=? ORDER BY period_start", (supervisor, end, start, start, end, exclude or 0))
+                    f"AND {ACTIVE_SHEET} AND NOT (period_start=? AND period_end=?) AND id!=? ORDER BY period_start", (supervisor, end, start, start, end, exclude or 0))
 
 
 def _ddmm(d):
@@ -753,7 +780,7 @@ def checks(db, s):
             if not code:
                 eligible += claimed - paid
                 continue
-            mode = (x["payment_mode"] or "").casefold()
+            mode = (COMPANY_QR if paid else d.get("category_modes", {}).get(category) or x["payment_mode"] or "").casefold()
             days = Decimal(d.get("qty") or 1) or Decimal(1)
             pay_km = d.get("pay_km") or d.get("tracko_km") or d.get("km")
             r = ep.evaluate(db, dict(date=x["date"], category=category, claimed=value, verified_km=pay_km if code == "petrol_per_km" else None,
@@ -821,7 +848,8 @@ def signed(f):
 def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
     reader(u)
     sql = ("SELECT e.id,e.supervisor,s.code supervisor_code,e.name,e.phone,e.ulb,e.pc_name,e.period_start,e.period_end,e.submitted_on,"
-           "e.version,e.modified,e.status,(SELECT count(*) FROM fs_expense_line l WHERE l.sheet=e.id) lines "
+           "e.version,e.modified,e.status,EXISTS(SELECT 1 FROM fs_sheet_archive a WHERE a.sheet=e.id AND a.version=e.version) archived_in_register,"
+           "(SELECT count(*) FROM fs_expense_line l WHERE l.sheet=e.id) lines "
            "FROM fs_expense_sheet e JOIN fs_supervisor s ON s.id=e.supervisor WHERE 1=1")
     args = []
     if search:
@@ -1072,7 +1100,7 @@ def xlsx(db, u, sheet_id):
         ws.append([_ddmm(x["date"]), x["description"]] + [Decimal(x["amounts"][c]) if c in x["amounts"] else None for c in cats]
                   + [Decimal(x["total"]), -cut if cut else None,
                      ", ".join(f"{k} less {v}" for k, v in cuts.items()) + (f" ({x['details'].get('cut_reason')})" if cuts and x["details"].get("cut_reason") else ""),
-                     x["payment_mode"], x["note"], (x.get("details") or {}).get("narration") or "",
+                     payment_summary(x), x["note"], (x.get("details") or {}).get("narration") or "",
                      ("FAULTY: " + x["details"]["bill_faulty"].get("reason", "")) if (x.get("details") or {}).get("bill_faulty") else ""])
     ws.append(["", "TOTAL"] + [Decimal(s["category_totals"][c]) for c in cats] + [Decimal(s["total"]), -Decimal(st["deductions"]) or None])
     for c in ws[ws.max_row]:
@@ -1588,7 +1616,7 @@ def print_html(db, u, sheet_id):
         for line in entries:
             details = line["details"]
             faulty = details.get("bill_faulty", {}).get("reason")
-            parts = [line["payment_mode"], line["note"], details.get("cut_reason"), details.get("narration"),
+            parts = [payment_summary(line), line["note"], details.get("cut_reason"), details.get("narration"),
                      "FAULTY BILL: " + faulty if faulty else ""]
             notes.append("<td>" + e("; ".join(filter(None, parts))) + "</td>")
         totals = "".join(f"<td class=n>{rs(x['total'])}</td>" for x in entries)

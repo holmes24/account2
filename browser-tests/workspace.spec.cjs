@@ -38,6 +38,7 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   await expect(lines.getByText('Pending original receipt',{exact:false}).first()).toBeVisible();
   await expect(lines.getByText('Receipt already filed',{exact:false})).toHaveCount(0);
   await review.getByRole('button',{name:'All lines (2)'}).click();
+  await review.getByRole('button',{name:/^Line 2 ·/}).click();
   await expect(review.getByLabel('Description, line 2')).toHaveValue('Receipt already filed');
   const second = await page.request.post('/api/supervisor-expenses', { data: {
     new_supervisor: {name:'Audit fixture', pc_name:'Second coordinator', ulb:'Second ULB'},
@@ -57,6 +58,7 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   await choices.getByRole('button', {name:/Fixture PC/}).click();
   await expect(dialog.getByLabel('ULB', {exact:true})).toHaveValue('');
   await expect(dialog.getByLabel('Project Coordinator (PC)')).toHaveValue('Fixture PC');
+  await dialog.getByRole('button',{name:'Add Xerox',exact:true}).click();
   const amount = dialog.getByLabel('Xerox amount, line 1');
   await amount.fill('1e2');
   await expect(amount).toHaveAttribute('aria-invalid','true');
@@ -65,7 +67,7 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   await expect(save).toBeDisabled();
   await amount.fill('35.50');
   await expect(save).toBeEnabled();
-  await expect(dialog.locator('tfoot')).toContainText('35.50');
+  await expect(dialog.locator('.bill-line')).toContainText('35.50');
   await page.setViewportSize({width:390,height:844});
   await expect(choices).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

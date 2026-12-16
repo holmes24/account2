@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS fs_advance(id INTEGER PRIMARY KEY, supervisor INTEGER
   amount TEXT NOT NULL, paid_from TEXT NOT NULL DEFAULT '', reference TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   author INTEGER REFERENCES person, created TEXT NOT NULL, cancelled TEXT, cancel_reason TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_fs_advance_sup ON fs_advance(supervisor);
+CREATE TABLE IF NOT EXISTS fs_prior_settlement(advance INTEGER PRIMARY KEY REFERENCES fs_advance(id),
+  amount TEXT NOT NULL, date TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fs_adjust(id INTEGER PRIMARY KEY, sheet INTEGER NOT NULL REFERENCES fs_expense_sheet, kind TEXT NOT NULL,
   advance INTEGER REFERENCES fs_advance, date TEXT NOT NULL, amount TEXT NOT NULL, reference TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '', author INTEGER REFERENCES person, created TEXT NOT NULL);
@@ -120,7 +122,8 @@ def _advance_used(db, aid, exclude_adjust=None):
     """Taken off expense sheets plus given back by the supervisor. What a negative sheet could not cover still counts as owed."""
     r = rows(db, "SELECT id,sheet,amount FROM fs_adjust WHERE advance=? AND id!=?", (aid, exclude_adjust or 0))
     back = db.execute("SELECT amount FROM fs_advance_back WHERE advance=?", (aid,)).fetchall()
-    used = sum((_d(x["amount"]) for x in [*r, *back]), Decimal(0))
+    prior = db.execute("SELECT amount FROM fs_prior_settlement WHERE advance=?", (aid,)).fetchone()
+    used = sum((_d(x["amount"]) for x in [*r, *back]), _d(prior[0]) if prior else Decimal(0))
     for sheet_id in {x["sheet"] for x in r}:
         c = carried(db, sheet_id)
         used -= sum((c.get(x["id"], Decimal(0)) for x in r if x["sheet"] == sheet_id), Decimal(0))
@@ -146,7 +149,7 @@ def advances(db, u, supervisor=None, open_only=False):
         a["adjusted"] = fmt(used - _d(a["recovered"]))
         a["against"] = rows(db, "SELECT j.sheet,j.amount,e.period_start,e.period_end,coalesce(e.status,'Draft') status FROM fs_adjust j JOIN fs_expense_sheet e ON e.id=j.sheet "
                                 "WHERE j.advance=? ORDER BY j.id", (a["id"],))
-        a["can_edit"] = not a["cancelled"] and _d(a["recovered"]) == 0 and all(x["status"] == "Draft" for x in a["against"])
+        a["can_edit"] = not a["cancelled"] and _d(a["recovered"]) == 0 and all(x["status"] == "Draft" for x in a["against"]) and not db.execute("SELECT 1 FROM fs_prior_settlement WHERE advance=?", (a["id"],)).fetchone()
         a["due"] = _due(a["date"])
         a["overdue"] = not a["cancelled"] and _d(a["outstanding"]) > 0 and a["due"] < _today()
         if open_only and (a["cancelled"] or _d(a["outstanding"]) <= 0):
@@ -239,6 +242,7 @@ def edit_advance(db, u, aid, p):
     import supervisor_payments as sp
     se.writer(u)
     current = one(db, "SELECT * FROM fs_advance WHERE id=?", (aid,))
+    require(not db.execute("SELECT 1 FROM fs_prior_settlement WHERE advance=?", (aid,)).fetchone(), "This advance has a prior settlement.")
     require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE advance=?", (aid,)).fetchone(), "Remove linked QR spending before changing this advance.")
     require(not current["cancelled"], "Cancelled entries cannot be edited.")
     require(not db.execute("SELECT 1 FROM fs_advance_back WHERE advance=?", (aid,)).fetchone(),
@@ -280,6 +284,7 @@ def cancel_advance(db, u, aid, p):
     se.writer(u)
     a = one(db, "SELECT * FROM fs_advance WHERE id=?", (aid,))
     require(not a["cancelled"], "This advance is already cancelled.")
+    require(not db.execute("SELECT 1 FROM fs_prior_settlement WHERE advance=?", (aid,)).fetchone(), "This advance has a prior settlement.")
     require(not db.execute("SELECT 1 FROM fs_qr_entry WHERE advance=?", (aid,)).fetchone(), "Remove linked QR spending before changing this advance.")
     require(not db.execute("SELECT 1 FROM fs_advance_back WHERE advance=?", (aid,)).fetchone(),
             "Part of this money is recorded as returned by the supervisor. Remove that first.")
@@ -543,6 +548,9 @@ def statement(db, u, supervisor):
         what = {"Paid before bill": "Paid before bill", "Advance for QR payments": "Advance for QR payments given"}.get(a["kind"], "Advance given")
         entries.append(dict(date=a["date"], order=0, id=f"a{a['id']}", what=what, detail=" · ".join(x for x in (a["mode"], a["reference"], a["note"]) if x),
                             given=a["amount"], settled="", advance=a["id"]))
+        for prior in rows(db, "SELECT amount,date FROM fs_prior_settlement WHERE advance=?", (a["id"],)):
+            entries.append(dict(date=prior["date"], order=1, id=f"prior{a['id']}", what="Prior expense settlement",
+                                detail="Applied before expense cleanup", given="", settled=prior["amount"], advance=a["id"]))
         for j in rows(db, "SELECT j.id,j.amount,j.created,e.id sheet,e.period_start,e.period_end,coalesce(e.status,'Draft') status FROM fs_adjust j "
                           "JOIN fs_expense_sheet e ON e.id=j.sheet WHERE j.advance=? ORDER BY j.id", (a["id"],)):
             entries.append(dict(date=j["period_end"], order=1, id=f"j{j['id']}", what="Taken off expense sheet",

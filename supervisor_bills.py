@@ -5,6 +5,7 @@ The accountant uploads the photos for a supervisor. FieldLedger reads each photo
 Handwritten slips and Marathi/Hindi print are usually not readable; then the accountant types the figures.
 """
 import hashlib
+from functools import lru_cache
 import io
 import json
 import re
@@ -20,6 +21,9 @@ CREATE TABLE IF NOT EXISTS fs_bill(
  text TEXT NOT NULL DEFAULT '', guess TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'To check',
  sheet INTEGER, line INTEGER, note TEXT NOT NULL DEFAULT '', done_by INTEGER, done_at TEXT);
 CREATE INDEX IF NOT EXISTS fs_bill_sup ON fs_bill(supervisor, status);
+CREATE TABLE IF NOT EXISTS fs_bill_archive(
+ bill INTEGER PRIMARY KEY REFERENCES fs_bill(id) ON DELETE CASCADE,
+ done_at TEXT, archived_at TEXT NOT NULL);
 """
 IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 MAX_BYTES = 15 * 1024 * 1024
@@ -64,7 +68,14 @@ def guess(text, uploaded_on=""):
         hit = re.search(r"\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", low)
         if hit:
             date = f"{year_now:04d}-{_MONTHS[hit[2]]:02d}-{int(hit[1]):02d}"
-    return dict(date=date, category=category, amount=_amount(low))
+    amount = _amount(low)
+    if not amount and date and category:
+        # Two OCR passes can agree on the price but miss a table's total label.
+        # A repeated unit price is also possible, so only suggest it for review.
+        prices = re.findall(r"(?<![\w.,/])(\d{1,6}\.\d{2})(?![\w.,/])", low)
+        if len(prices) >= 2 and len(set(prices)) == 1 and _money(prices[0]):
+            return dict(date=date, category=category, amount=prices[0], review_amount=True)
+    return dict(date=date, category=category, amount=amount)
 
 
 _NUM = r"(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{1,6}(?:\.\d{1,2})?)"
@@ -170,11 +181,47 @@ def _ocr(raw, ext):
         return ""
 
 
-def receipt_period(db, sup, when):
+@lru_cache(maxsize=128)
+def _xerox_total(digest):
+    """Read the label, total and item separately on the five-column Xerox Centre slip."""
+    try:
+        from PIL import Image, ImageOps
+        import intake
+        with Image.open(DATA / "files" / digest) as source:
+            im = ImageOps.exif_transpose(source)
+            w,h = im.size
+            if not .84 < w/h < .99:
+                return ""
+            def cell(left,top,right,bottom):
+                box = (round(left*w),round(top*h),round(right*w),round(bottom*h))
+                return intake.tesseract_text(im.crop(box),psm=7).strip()
+            if not re.fullmatch(r"total\s*:?",cell(.517,.667,.709,.724),re.I):
+                return ""
+            total = cell(.785,.667,.963,.724)
+            if re.fullmatch(r"\d{1,6}\.\d{2}",total) and total == cell(.780,.492,.959,.606):
+                return _money(total)
+    except (OSError, ValueError, ImportError, RuntimeError):
+        pass
+    return ""
+
+
+def _receipt_guess(text, digest, uploaded_on=""):
+    g = guess(text, uploaded_on)
+    if (digest and g.get("category") == "Xerox" and re.search(r"xerox\s+cent(?:re|er)",text,re.I)
+            and not re.search(r"\btotal\b", text, re.I)):
+        total = _xerox_total(digest)
+        if total and (not g.get("amount") or float(g["amount"]) == float(total)):
+            g.update(amount=total, verified_cells=True)
+            g.pop("review_amount",None)
+    return g
+
+
+def receipt_period(db, sup, when, *, standard=False):
     from calendar import monthrange
     from datetime import date, timedelta
     dt = date.fromisoformat(when)
-    for scope in (f"sup:{sup['id']}", f"ulb:{sup['ulb']}", "accounts"):
+    scopes = () if standard else (f"sup:{sup['id']}", f"ulb:{sup['ulb']}", "accounts")
+    for scope in scopes:
         cycle = db.execute("SELECT start,end FROM fs_cycle WHERE scope=?", (scope,)).fetchone()
         if cycle:
             anchor = date.fromisoformat(cycle["start"])
@@ -187,19 +234,35 @@ def receipt_period(db, sup, when):
 
 
 def _auto_receipt(db, u, sup, bid, text, g):
+    require(not g.get("review_amount"), "Check the suggested amount against the receipt total.")
     from datetime import date
     from decimal import Decimal
     when, category, amount = (g.get(k) for k in ("date", "category", "amount"))
     require(when and category in se.CATEGORIES and amount and Decimal(amount) <= se.LARGE_AMOUNT, "Check receipt details.")
     require(when <= now()[:10] and not sup["archived"], "Check date and supervisor.")
-    dates = re.findall(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b", text)
+    dates = list(dict.fromkeys(re.findall(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b", text)))
     require(len(dates)==1 and date(*map(int,reversed(dates[0]))).isoformat()==when, "Check receipt date.")
     require(sum(bool(re.search(pattern,text.lower())) for _,pattern in _CATS)==1, "Check category.")
     totals = re.findall(r"(?im)^\s*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|₹)?\s*"+_NUM+r"[ |/-]*$", text)
-    require(len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount), "Check total.")
+    require(g.get("verified_cells") or (len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount)), "Check total.")
     require(not re.search(r"(?i)\b(qr|upi|advance|refund|balance|credit|due|paid by company)\b",text), "Check payment.")
-    start,end = receipt_period(db, sup, when)
     sid = sup["id"]
+    matches = rows(db, f"SELECT period_start,period_end,status FROM fs_expense_sheet WHERE {se.ACTIVE_SHEET} AND supervisor=? AND period_start<=? AND period_end>=?", (sid,when,when))
+    require(len(matches)<=1, "More than one period covers the receipt date.")
+    if matches:
+        require((matches[0]["status"] or "Draft") == "Draft", "The matching expense sheet is locked.")
+        start,end = matches[0]["period_start"],matches[0]["period_end"]
+    else:
+        start,end = receipt_period(db, sup, when)
+        # Continue an adjacent calendar period when the saved cycle would overlap it.
+        if se.overlapping(db,sid,start,end):
+            from datetime import timedelta
+            a,b = receipt_period(db,sup,when,standard=True)
+            previous = (date.fromisoformat(a)-timedelta(days=1)).isoformat()
+            if db.execute(f"SELECT 1 FROM fs_expense_sheet WHERE {se.ACTIVE_SHEET} AND supervisor=? AND period_start=? AND period_end=?",
+                          (sid,*receipt_period(db,sup,previous,standard=True))).fetchone():
+                start,end = a,b
+        require(not se._find_sheet(db,sid,start,end), "An archived sheet has this exact period. Review it before adding another bill.")
     require(not se.overlapping(db,sid,start,end), "Check overlapping periods.")
     require(not db.execute("SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start<=? AND period_end>=? AND status IN ('Open','Settled')",
                            (sid,end,start)).fetchone(), "Comparison already started.")
@@ -210,7 +273,7 @@ def _auto_receipt(db, u, sup, bid, text, g):
     line = db.execute("SELECT max(id) FROM fs_expense_line WHERE sheet=?", (out["id"],)).fetchone()[0]
     db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,done_by=?,done_at=? WHERE id=?", (out["id"],line,u["id"],now(),bid))
     audit(db,u["id"],"Auto-added bill photo to draft","fs_bill",bid,f"Sheet {out['id']}")
-    return dict(date=when,category=category,amount=amount,start=start,end=end)
+    return dict(sheet=out["id"],date=when,category=category,amount=amount,start=start,end=end)
 
 
 def upload(db, u, supervisor, name, raw, auto=False):
@@ -224,7 +287,8 @@ def upload(db, u, supervisor, name, raw, auto=False):
     same = db.execute("SELECT b.id,b.status,b.line,e.period_start,e.period_end,l.date line_date,l.description line_desc FROM fs_bill b "
                       "LEFT JOIN fs_expense_sheet e ON e.id=b.sheet LEFT JOIN fs_expense_line l ON l.id=b.line "
                       "WHERE b.supervisor=? AND b.digest=?", (sup["id"], digest)).fetchone()
-    if same:
+    retry = same and same["status"] == "To check" and auto and ext != ".pdf"
+    if same and not retry:
         # Say where the earlier copy is, so the accountant is not left wondering why nothing new appeared.
         if same["status"] == "Added" and same["period_start"]:
             where = (f"already added to the sheet {se._ddmm(same['period_start'])} to {se._ddmm(same['period_end'])}"
@@ -238,28 +302,39 @@ def upload(db, u, supervisor, name, raw, auto=False):
     if not target.exists():
         tmp = target.with_suffix(".tmp"); tmp.write_bytes(raw); tmp.replace(target)
     text = _ocr(raw, ext).replace("\r\n", "\n")
-    g = guess(text)
-    bid = insert(db, "fs_bill", supervisor=sup["id"], name=name, digest=digest, uploaded_by=u["id"], uploaded_at=now(),
-                 text=text[:20000], guess=json.dumps(g), status="To check")
-    audit(db, u["id"], "Uploaded bill photo", "fs_bill", bid, f"{sup['name']} · {name}")
+    g = _receipt_guess(text, digest if ext != ".pdf" else None)
+    if retry:
+        bid = same["id"]
+        audit(db,u["id"],"Retried pending receipt","fs_bill",bid,name)
+    else:
+        bid = insert(db, "fs_bill", supervisor=sup["id"], name=name, digest=digest, uploaded_by=u["id"], uploaded_at=now(),
+                     text=text[:20000], guess=json.dumps(g), status="To check")
+        audit(db, u["id"], "Uploaded bill photo", "fs_bill", bid, f"{sup['name']} · {name}")
+    reason = "Manual review selected." if not auto else "PDF needs review."
     if auto and ext != ".pdf":
         db.execute("SAVEPOINT auto_receipt")
         try:
             added = _auto_receipt(db,u,sup,bid,text,g)
-        except (ValueError, OverflowError):
+        except (ValueError, OverflowError) as err:
             db.execute("ROLLBACK TO auto_receipt")
+            reason = str(err)
         else:
             return dict(id=bid, duplicate=False, added=added)
         finally:
             db.execute("RELEASE auto_receipt")
-    return dict(id=bid, duplicate=False)
+    g["review_reason"] = reason
+    db.execute("UPDATE fs_bill SET guess=?,text=? WHERE id=?", (json.dumps(g),text[:20000],bid))
+    return dict(id=bid, duplicate=False, review_reason=reason)
 
 
 def _row(r):
     x = dict(r)
     x["guess"] = json.loads(x.get("guess") or "{}")
-    if x["status"] == "To check" and not x["guess"].get("amount") and x.get("text"):
-        x["guess"]["amount"] = guess(x["text"], x["uploaded_at"])["amount"]
+    if x["status"] == "To check" and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
+        reread = _receipt_guess(x["text"], x.get("digest"), x["uploaded_at"])
+        x["guess"]["amount"] = reread["amount"]
+        if reread.get("review_amount"):
+            x["guess"]["review_amount"] = True
     x["readable"] = bool(x["guess"].get("amount") or x["guess"].get("date"))
     x.pop("text", None)
     return x
@@ -269,6 +344,9 @@ def listing(db, u, supervisor=0, status=""):
     se.reader(u)
     sql = ("SELECT b.*, s.name sup_name, s.code sup_code, e.period_start, e.period_end FROM fs_bill b JOIN fs_supervisor s ON s.id=b.supervisor "
            "LEFT JOIN fs_expense_sheet e ON e.id=b.sheet WHERE 1=1")
+    if not status:
+        sql += (" AND (b.status='To check' OR NOT EXISTS "
+                "(SELECT 1 FROM fs_bill_archive a WHERE a.bill=b.id AND a.done_at IS b.done_at))")
     args = []
     if supervisor:
         sql += " AND b.supervisor=?"; args.append(int(supervisor))
@@ -285,7 +363,7 @@ def file(db, u, bid):
 
 def drafts(db, u, supervisor):
     se.reader(u)
-    return rows(db, "SELECT id,period_start,period_end FROM fs_expense_sheet WHERE supervisor=? AND COALESCE(status,'Draft')='Draft' "
+    return rows(db, f"SELECT id,period_start,period_end FROM fs_expense_sheet WHERE {se.ACTIVE_SHEET} AND supervisor=? AND COALESCE(status,'Draft')='Draft' "
                     "ORDER BY period_end DESC", (int(supervisor),))
 
 

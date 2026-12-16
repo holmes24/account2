@@ -13,7 +13,7 @@ export const when=(d?:string|null)=>{if(!d)return '—';const s=String(d);if(s.l
 const period=(r:any)=>`${ddmmyyyy(r.period_from)} to ${ddmmyyyy(r.period_to)}`;
 export function CompanyQrAmount({line,category}:any){
  const paid=/company/i.test(line.payment_mode||'')?line.amounts[category]:line.details?.category_qr?.[category];
- return Number(paid)>0?<small style={{display:'block',color:'#11675b',whiteSpace:'nowrap'}}>Company QR {inr(paid)}</small>:null;
+ return Number(paid)>0?<small style={{display:'block',color:'#11675b',whiteSpace:'nowrap'}}>Company QR {inr(paid)}</small>:line.details?.category_modes?.[category]?<small style={{display:'block'}}>{line.details.category_modes[category]}</small>:null;
 }
 
 const STAGE_HELP:any={'First check':'Accounts checks the sheet against the bills and the field data.','Second check':'A second person in Accounts checks it again.','Coordinator review':'The coordinator reviews it, or Accounts records what the coordinator said.','Signatory approval':'The authorised signatory approves it for payment.'};

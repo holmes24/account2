@@ -1479,6 +1479,11 @@ class SupervisorExpenses(Base):
 
     def test_bill_photos_are_checked_before_they_reach_a_sheet(self):
         import supervisor_bills as sb
+        noisy = "Date 15/12/2026\n& 30.00\nXEROX CENTRE\nDate 15/12/2026\n% 30.00 OO"
+        pending = sb._row(dict(status="To check", text=noisy, uploaded_at="2026-12-16", guess="{}"))
+        self.assertEqual(pending["guess"]["amount"], "30.00")
+        self.assertTrue(pending["guess"]["review_amount"])
+        self.assertFalse(sb.guess(noisy + "\n40.00")["amount"])
         self.assertEqual(sb.guess("TICKET TYPE: SJT\nDATE : 29-10-2026\nFARE : INR 30"), dict(date="2026-10-29", category="Travelling", amount="30"))
         self.assertEqual(sb.guess("Trip details\nTrip Fare = 1068.07")["amount"], "1068.07")
         # Printed receipts laid out as tables: the total line wins, "Amount (₹)" read as "(2)" is ignored, words are a fallback.
@@ -1830,6 +1835,46 @@ class ProcessSheetDec2026(Base):
         self.assertTrue(self.ok(self.sig.get(url))["can"]["check"])
         self.ok(self.sig.post(url+"/step",json=dict(stage="Second check")))
         self.assertEqual(self.ok(self.sig.get(url))["stage"],"Coordinator review")
+
+    def test_xerox_manual_then_auto_same_draft(self):
+        from unittest.mock import patch
+        url = "/api/supervisor-expenses"
+        sid = self._sheet("Receipt modes","2025-11-03","2025-11-09")
+        get = lambda:self.ok(self.acct.get(f"{url}/{sid}"))
+        sup = get()["supervisor"]
+        text = "XEROX CENTRE\nDate 05/11/2025\nDate 05/11/2025\n50.00, 0.00"
+        def send(auto):
+            with patch("supervisor_bills._ocr",return_value=text), patch("supervisor_bills._xerox_total",return_value="50.00"):
+                return self.ok(self.acct.post(url+"/bills",data=dict(supervisor=sup,auto=auto),
+                    files={"file":("receipt.png",b"sample receipt modes","image/png")}))
+        pending = send(False)
+        self.assertIn("Manual",pending["review_reason"])
+        self.assertEqual(float(get()["total"]),300)
+        added = send(True)
+        self.assertEqual(added["id"],pending["id"])
+        self.assertEqual(added["added"]["sheet"],sid)
+        self.assertEqual(added["added"]["start"],"2025-11-03")
+        self.assertTrue(send(True)["duplicate"])
+        self.assertEqual(float(get()["total"]),350)
+
+    def test_archived_month_does_not_lock_new_receipt_cycle(self):
+        from database import transaction, now
+        from unittest.mock import patch
+        url = "/api/supervisor-expenses"
+        sid = self._sheet("Archived month", "2025-12-01", "2025-12-31")
+        original = self.ok(self.acct.get(f"{url}/{sid}"))
+        sup = original["supervisor"]
+        with transaction() as db:
+            db.execute("UPDATE fs_expense_sheet SET status='Approved' WHERE id=?", (sid,))
+            db.execute("INSERT INTO fs_sheet_archive VALUES(?,?,?)", (sid, original["version"], now()))
+            db.execute("INSERT INTO fs_cycle VALUES(?,?,?)",(f"sup:{sup}", "2025-12-09", "2025-12-16"))
+        self.ok(self.acct.post(url,json=dict(supervisor=sup,period_start="2025-12-01",period_end="2025-12-10",
+            lines=[dict(date="2025-12-05",amounts={"Xerox":"40"})])))
+        with patch("supervisor_bills._ocr",return_value="Xerox\nDate 15/12/2025\nTotal INR 30"):
+            result=self.ok(self.acct.post(url+"/bills",data=dict(supervisor=sup,auto=True),
+                files={"file":("new.png",b"new period receipt","image/png")}))
+        self.assertEqual((result["added"]["start"],result["added"]["end"]),("2025-12-11","2025-12-20"))
+        self.assertEqual(self.ok(self.acct.get(f"{url}/{sid}"))["version"],original["version"])
 
     def test_receipt_routing(self):
         from unittest.mock import patch
