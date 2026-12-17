@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS wage_comparison_line(
  accepted_total INTEGER, days TEXT, field_rate TEXT, field_amount TEXT, rate_source TEXT NOT NULL,
  proposed TEXT NOT NULL, difference TEXT, remarks TEXT NOT NULL DEFAULT '', explanation TEXT NOT NULL,
  issues TEXT NOT NULL DEFAULT '[]', UNIQUE(comparison,position));
+CREATE INDEX IF NOT EXISTS ix_wc_worker ON wage_comparison_line(qr_emp_id,comparison);
+CREATE INDEX IF NOT EXISTS ix_wc_period ON wage_comparison(app_id,wage_type,period_from,period_to);
 CREATE TABLE IF NOT EXISTS wage_comparison_payee(
  id INTEGER PRIMARY KEY, line INTEGER NOT NULL REFERENCES wage_comparison_line, position INTEGER NOT NULL,
  name TEXT NOT NULL, person INTEGER REFERENCES person, beneficiary INTEGER REFERENCES beneficiary,
@@ -363,11 +365,46 @@ def preview(db, u, p):
     return compute(db, p)
 
 
+def _guard_workers(db, result, cid=None, revises=None):
+    if not result["snapshot"]:
+        return
+    ids = [line["qr_emp_id"] for line in result["lines"] if line["qr_emp_id"] is not None]
+    require(len(ids) == len(set(ids)), "A Scanify ID occurs twice. Split the team on one line.")
+    workers = set(ids)
+    for row in db.execute("""SELECT c.id,l.qr_emp_id FROM wage_comparison c
+        JOIN wage_comparison_line l ON l.comparison=c.id
+        WHERE c.app_id=? AND c.wage_type=? AND c.period_from<=? AND c.period_to>=?
+        AND c.id NOT IN (?,?) AND c.status NOT IN ('Revised','Rejected')
+        AND c.snapshot IS NOT NULL""",
+        (result["app_id"], result["wage_type"], result["period_to"], result["period_from"], cid or 0, revises or 0)):
+        if row[1] in workers:
+            require(False, f"Scanify ID {row[1]} already appears in WC-{row[0]:05d} for overlapping dates. Open that sheet or revise it.")
+
+
+def rate_history(db, u, app_id, wage_type, start):
+    finance(u)
+    require(app_id and wage_type in WAGE_TYPES, "Choose a ULB and wage type.")
+    # A team share is a rupee amount, never a historical per-plate rate.
+    return rows(db, """WITH history AS (
+        SELECT c.id,c.period_to,l.qr_emp_id,l.scanify_name,l.role,l.basis,
+        CASE WHEN l.team_rate IS NOT NULL THEN '' ELSE p.name END AS name,
+        coalesce(l.team_rate,p.rate) AS rate,
+        dense_rank() OVER (PARTITION BY l.qr_emp_id ORDER BY c.period_to DESC,c.id DESC) AS latest
+        FROM wage_comparison c JOIN wage_comparison_line l ON l.comparison=c.id
+        JOIN wage_comparison_payee p ON p.line=l.id
+        WHERE c.app_id=? AND c.wage_type=? AND c.status='Approved' AND c.period_to<?
+        AND l.qr_emp_id IS NOT NULL AND c.snapshot IS NOT NULL AND l.basis='Per plate'
+        AND (c.wage_type!='FE wages' OR l.team_rate IS NOT NULL))
+        SELECT DISTINCT id,period_to,qr_emp_id,scanify_name,role,basis,name,rate
+        FROM history WHERE latest=1""", (app_id, wage_type, day(start)))
+
+
 def create(db, u, p):
     finance(u)
     require(p.get("wage_type") != "Scanning", "Use Regular wages for scanning work.")
     pcs = _docs(db, u, p)
     result = compute(db, p)
+    _guard_workers(db, result)
     stamp = now()
     cid = insert(db, "wage_comparison", status="Draft", accounts_doc=p.get("accounts_doc") or None, field_doc=p.get("field_doc") or None,
                  pcs=pcs, note=clean(p.get("note"), 1000), author=u["id"], created=stamp, modified=stamp, **_header(result))
@@ -391,6 +428,7 @@ def update(db, u, cid, p):
     pcs = _docs(db, u, p)
     legacy = not c["snapshot"] or one(db, "SELECT kind FROM scanify_snapshot WHERE id=?", (c["snapshot"],))["kind"] == "fe_work"
     result = compute(db, p, historical=legacy and str(c["snapshot"] or "") == str(p.get("snapshot") or ""))
+    _guard_workers(db, result, cid, c["revises"])
     if reviewing:
         assigned = rows(db, "SELECT p.name,p.person,p.beneficiary FROM wage_comparison_payee p JOIN wage_comparison_line l ON l.id=p.line WHERE l.comparison=? AND p.beneficiary IS NOT NULL", (cid,))
         for line in result["lines"]:
@@ -448,6 +486,7 @@ def _verify_unchanged(db, c):
                                remarks=l["remarks"], payees=[dict(name=y["name"], person=y["person"], beneficiary=y["beneficiary"], rate=y["rate"], share=y["amount"]) for y in l["payees"]])
                           for l in stored["lines"]])
     fresh = compute(db, payload, historical=True)
+    _guard_workers(db, fresh, c["id"], c["revises"])
     require(fresh["total"] == c["total"] and fresh["unique_plates"] == c["unique_plates"],
             "The stored totals no longer match the source data or the approved mapping. Revise the comparison.")
     return fresh

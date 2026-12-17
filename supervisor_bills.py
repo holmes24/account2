@@ -69,6 +69,19 @@ def guess(text, uploaded_on=""):
         if hit:
             date = f"{year_now:04d}-{_MONTHS[hit[2]]:02d}-{int(hit[1]):02d}"
     amount = _amount(low)
+    currency = r"(?:₹|\brs\.?|\binr)[ \t:=\-]{0,12}([0-9oil]{1,6}(?:[.,][0-9oil]{2})?)(?=\s|$|/-)"
+    tokens = re.findall(currency, low)
+    if date and category and any(re.search("[oil]", t) for t in tokens):
+        # OCR often confuses O with zero and I with one on handwritten slips.
+        # Only suggest a single currency-marked value, never auto-post a repair.
+        prices = set()
+        for token in tokens:
+            if re.search(r"\d", token):
+                price = _money(token.translate(str.maketrans("oil,", "011.")))
+                if price:
+                    prices.add(price)
+        repaired = prices.pop() if len(prices) == 1 else ""
+        return dict(date=date, category=category, amount=repaired, review_amount=True)
     if not amount and date and category:
         # Two OCR passes can agree on the price but miss a table's total label.
         # A repeated unit price is also possible, so only suggest it for review.
@@ -276,7 +289,7 @@ def _auto_receipt(db, u, sup, bid, text, g):
     return dict(sheet=out["id"],date=when,category=category,amount=amount,start=start,end=end)
 
 
-def upload(db, u, supervisor, name, raw, auto=False):
+def upload(db, u, supervisor, name, raw, auto=False, draft=0):
     supervisor = se.submission_owner(db,u,supervisor)
     sup = se._supervisor(db, int(supervisor))
     name = Path(str(name or "bill.jpg").replace("\\", "/")).name[:200]
@@ -298,6 +311,11 @@ def upload(db, u, supervisor, name, raw, auto=False):
         else:
             where = "already uploaded and waiting below to be checked"
         return dict(id=same["id"], duplicate=True, where=f"“{name}” is {where}.")
+    if draft:
+        se.writer(u)
+        sheet = se._sheet_row(db, draft)
+        se.unlocked(sheet)
+        require(sheet["supervisor"] == sup["id"], "Check the supervisor.")
     target = DATA / "files" / digest
     if not target.exists():
         tmp = target.with_suffix(".tmp"); tmp.write_bytes(raw); tmp.replace(target)
@@ -314,7 +332,10 @@ def upload(db, u, supervisor, name, raw, auto=False):
     if auto and ext != ".pdf":
         db.execute("SAVEPOINT auto_receipt")
         try:
+            if draft and not sheet["period_start"] <= (g.get("date") or "") <= sheet["period_end"]:
+                raise ValueError("Check the bill date against this draft period.")
             added = _auto_receipt(db,u,sup,bid,text,g)
+            require(not draft or added["sheet"] == draft, "Check the destination sheet.")
         except (ValueError, OverflowError) as err:
             db.execute("ROLLBACK TO auto_receipt")
             reason = str(err)
@@ -324,7 +345,7 @@ def upload(db, u, supervisor, name, raw, auto=False):
             db.execute("RELEASE auto_receipt")
     g["review_reason"] = reason
     db.execute("UPDATE fs_bill SET guess=?,text=? WHERE id=?", (json.dumps(g),text[:20000],bid))
-    return dict(id=bid, duplicate=False, review_reason=reason)
+    return dict(id=bid, duplicate=False, review_reason=reason, guess=g)
 
 
 def _row(r):
@@ -380,10 +401,8 @@ def add_to_sheet(db, u, bid, p):
                 payment_mode=clean(p.get("payment_mode"), 100), note=f"Bill photo: {b['name']}")
     body = dict(supervisor=b["supervisor"], period_start=when, period_end=when, lines=[line], bill=f"Photo {b['id']}")
     if p.get("standard_period") and not p.get("into_sheet"):
-        from calendar import monthrange
-        year, month, number = map(int, when.split("-"))
-        start, end = (1, 10) if number <= 10 else (11, 20) if number <= 20 else (21, monthrange(year, month)[1])
-        body.update(period_start=when[:8]+f"{start:02}", period_end=when[:8]+f"{end:02}")
+        start, end = receipt_period(db, se._supervisor(db, b["supervisor"]), when)
+        body.update(period_start=start, period_end=end)
     if p.get("into_sheet"):
         body["into_sheet"] = int(p["into_sheet"])
     else:

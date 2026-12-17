@@ -40,6 +40,26 @@ function Editor({kind,s,seed,existing,done}:any){
   :{ulb:seed?.ulb_name||'',app_id:seed?.app_id||'',period_from:seed?.from_date||week[0],period_to:seed?.to_date||week[1],wage_type:kind,snapshot:seed?.id||'',accounts_doc:'',field_doc:'',pcs:'',note:'',lines:[blankLine()]};
  const [f,F]=useState<any>(init),[preview,P]=useState<any>(null),[err,E]=useState('');
  const [snaps]=useLoad<any[]>(f.app_id?'scanify/snapshots?kind='+'property_counts'+'&app_id='+f.app_id:null,[f.app_id,f.wage_type]);
+ const historyKey=f.app_id&&f.period_from&&f.snapshot?'wage-comparisons/rates?'+new URLSearchParams({app_id:f.app_id,start:f.period_from,wage_type:f.wage_type}):null;
+ const [rates,setRates]=useState({key:'',values:[] as any[],error:''});
+ useEffect(()=>{
+  if(!historyKey)return;
+  let active=true;
+  api(historyKey).then(values=>{if(active)setRates({key:historyKey,values,error:''})})
+    .catch(e=>{if(active)setRates({key:historyKey,values:[],error:e.message})});
+  return ()=>{active=false};
+ },[historyKey]);
+ const historyError=rates.key===historyKey?rates.error:'';
+ const history=new Map<number,any[]>();
+ if(rates.key===historyKey)for(const row of rates.values){
+  const list=history.get(row.qr_emp_id)||[];
+  list.push(row);history.set(row.qr_emp_id,list);
+ }
+ function lastRate(id,role,basis,name,worker){
+  if(!historyKey||!worker)return;
+  const found=history.get(Number(id))?.filter(h=>h.role===role&&h.basis===basis&&h.name===name&&h.scanify_name===worker);
+  if(found?.length===1)return found[0];
+ }
  const [snap]=useLoad<any>(f.snapshot?'scanify/snapshots/'+f.snapshot:null,[f.snapshot]);
 
  const people=(s.people||[]).filter(p=>!['Accounts','Signatory','Auditor'].includes(p.role));
@@ -97,7 +117,8 @@ function Editor({kind,s,seed,existing,done}:any){
   {usingSnap&&!isFE&&snap&&<Note>Snapshot #{snap.id}: {snap.records?.length} employees · Master plates are included in house, street and liquid totals.</Note>}
  </Section>
  {countsFirst&&!isFE&&<div className="row gap">{staffButtons}</div>}
- {isFE?<FeRateSheet key={String(f.snapshot)} snap={String(snap?.id)===String(f.snapshot)?snap:null} existing={existing} done={done} header={body()}/>:!existing&&!usingSnap?<Note>Select a Scanify snapshot to continue.</Note>:countsFirst?(String(snap?.id)===String(f.snapshot)?<SnapshotCounts key={scope} snap={snap} doc={f.field_doc} ulb={f.ulb} overrides={staffOverrides[f.snapshot]||{}} updateStaff={(id,name)=>setStaffOverrides(prev=>({...prev,[f.snapshot]:{...prev[f.snapshot],[id]:name}}))} ready={rows=>{F({...f,lines:rows.length?rows.map(row=>({...blankLine(),...row})):[blankLine()]});P(null);R(scope)}}/>:<p>Loading Scanify sheet…</p>):<Section title="Workers and wage rates" sub="Confirm the names on the approval sheet and enter the accountant’s rate for each worker. For plate work, wages use the accepted plate count and round to the nearest rupee per worker." actions={<>{staffButtons}<button className="soft" onClick={()=>F({...f,lines:[...f.lines,blankLine()]})}><Plus size={14}/>Add row</button></>}>
+ <ErrorText e={historyError}/>
+ {isFE?<FeRateSheet lastRate={lastRate} key={String(f.snapshot)} snap={String(snap?.id)===String(f.snapshot)?snap:null} existing={existing} done={done} header={body()}/>:!existing&&!usingSnap?<Note>Select a Scanify snapshot to continue.</Note>:countsFirst?(String(snap?.id)===String(f.snapshot)?<SnapshotCounts key={scope} snap={snap} doc={f.field_doc} ulb={f.ulb} overrides={staffOverrides[f.snapshot]||{}} updateStaff={(id,name)=>setStaffOverrides(prev=>({...prev,[f.snapshot]:{...prev[f.snapshot],[id]:name}}))} ready={rows=>{F({...f,lines:rows.length?rows.map(row=>({...blankLine(),...row})):[blankLine()]});P(null);R(scope)}}/>:<p>Loading Scanify sheet…</p>):<Section title="Workers and wage rates" sub="Confirm the names on the approval sheet and enter the accountant’s rate for each worker. For plate work, wages use the accepted plate count and round to the nearest rupee per worker." actions={<>{staffButtons}<button className="soft" onClick={()=>F({...f,lines:[...f.lines,blankLine()]})}><Plus size={14}/>Add row</button></>}>
   {f.lines.map((l,i)=><div className="wcline" key={i}>
    <div className="fields six">
     <L label={manualStaff(l)?l.role+' name':'Worker / team (as on field sheet)'}><input value={l.label} onChange={e=>set(i,manualStaff(l)?{label:e.target.value,payees:[{...l.payees[0],name:e.target.value},...l.payees.slice(1)]}:{label:e.target.value})}/></L>
@@ -118,6 +139,8 @@ function Editor({kind,s,seed,existing,done}:any){
    <div className="fields six"><L label="Remarks"><input value={l.remarks} onChange={e=>set(i,{remarks:e.target.value})}/></L></div>
    <div className="payees">{l.payees.map((p,k)=><div className="row gap" key={k}><L label="Worker on approval sheet"><input placeholder="Worker name" value={p.name} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,name:e.target.value}:x)})} aria-label="Worker on approval sheet"/></L>
     <L label={l.basis==='Per plate'?'Average per plate (₹)':l.basis==='Per day'?'Rate per day (₹)':'Fixed amount (₹)'}><input placeholder="Enter amount" inputMode="decimal" value={p.rate} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,rate:e.target.value}:x)})} /></L>
+    <PreviousRate prior={lastRate(l.qr_emp_id,l.role,l.basis,p.name,snap?.records?.find(r=>String(r.qr_emp_id)===String(l.qr_emp_id))?.emp_name)}
+      apply={rate=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,rate}:x)})}/>
     <details><summary>Optional wage claim setup</summary><select value={p.person} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,person:e.target.value,name:x.name||people.find(q=>String(q.id)===e.target.value)?.name||''}:x)})} aria-label="Team member"><option value="">Not linked to a team member</option>{people.map(q=><option key={q.id} value={q.id}>{q.name}</option>)}</select>
     <select value={p.beneficiary||''} onChange={e=>set(i,{payees:l.payees.map((x,j)=>j===k?{...x,beneficiary:e.target.value}:x)})} aria-label="Beneficiary"><option value="">Beneficiary later</option>{(s.beneficiaries||[]).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></details>
     {l.payees.length>1&&<button className="iconbtn" aria-label="Remove worker" onClick={()=>set(i,{payees:l.payees.filter((_,j)=>j!==k)})}><Trash2 size={14}/></button>}</div>)}
@@ -130,6 +153,12 @@ function Editor({kind,s,seed,existing,done}:any){
  </Section>}
  {!countsFirst&&preview&&<ComparisonTable c={preview} live/>}
  </div>
+}
+
+function PreviousRate({prior,apply}:any){
+ if(!prior)return null;
+ return <button type="button" className="textbtn small" title={'Approved sheet WC-'+prior.id}
+  onClick={()=>apply(prior.rate)}>Use {inr(prior.rate)} · {ddmmyyyy(prior.period_to)}</button>;
 }
 
 type FeMember = {name:string, share?:string, person?:number|null, beneficiary?:number|null};
@@ -157,7 +186,7 @@ function divideTeamWage(total:number, members:FeMember[]){
  });
 }
 
-function PropertyFeSheet({snap,existing,done,header}:any){
+function PropertyFeSheet({snap,existing,done,header,lastRate}:any){
  const [edits,setEdits]=useState<Record<string,FeTeam>>({});
  const workers=snap.records.filter(r=>r.worker_type==='FE');
  function team(row):FeTeam{
@@ -198,16 +227,16 @@ function PropertyFeSheet({snap,existing,done,header}:any){
  return <Section title="FE wages from Scanify" sub="Enter the team's rate per plate. Edit a share to divide the rest among the other workers.">
   <DataTable rows={workers} empty="No worker names end in FE in this snapshot." cols={[
    {key:'emp_name',label:'Scanify worker / team'},...CATS.map(c=>({key:c,label:c.toUpperCase(),render:r=>r.categories[c.toUpperCase()]?.value??'Missing'})),
-   {key:'rate',label:'Team rate per plate (₹)',render:r=><input style={{width:85}} aria-label={'Rate for '+r.emp_name} inputMode="decimal" value={team(r).rate} onChange={e=>update(r,{...team(r),rate:e.target.value})}/>},
+   {key:'rate',label:'Team rate per plate (₹)',render:r=><><input style={{width:85}} aria-label={'Rate for '+r.emp_name} inputMode="decimal" value={team(r).rate} onChange={e=>update(r,{...team(r),rate:e.target.value})}/><PreviousRate prior={lastRate(r.qr_emp_id,'FE','Per plate','',r.emp_name)} apply={rate=>update(r,{...team(r),rate})}/></>},
    {key:'members',label:'Payees and shares (₹)',render:allocation}
   ]}/><Busy label="Save FE wage sheet" disabled={!workers.some(r=>team(r).rate.trim())} run={save}/>
  </Section>;
 }
 
-function FeRateSheet({snap,existing,done,header}:any){
+function FeRateSheet({snap,existing,done,header,lastRate}:any){
  const [rates,update]=useState<any>({});
  if(!snap)return <Note>Select a Scanify property-count snapshot to prepare FE wages.</Note>;
- if(snap.kind==='property_counts')return <PropertyFeSheet snap={snap} existing={existing} done={done} header={header}/>;
+ if(snap.kind==='property_counts')return <PropertyFeSheet lastRate={lastRate} snap={snap} existing={existing} done={done} header={header}/>;
  const records=(snap.summary||[]).filter(r=>r.worker_type==='FE'||existing?.lines.some(l=>l.book_ref===JSON.stringify([r.emp_code,r.emp_type])));
  const key=r=>JSON.stringify([r.emp_code,r.emp_type]);
  const value=r=>{

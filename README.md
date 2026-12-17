@@ -129,21 +129,18 @@ A person links to a PCS and separately to one or more verified beneficiaries. A 
 This install is intended for a local Accounts pilot. Shared field access needs an authenticated HTTPS deployment and a backup owner. Direct provider delivery and site-specific SOP exceptions require validation with the organization's own accounts and approved policies.
 
 
-## Moving to another computer (with the current data)
+## Moving to another computer
 
-The repository carries a copy of the working data in `data-snapshot/`: logins, ULBs, PCs,
-field supervisors, rate master, wage and expense sheets and uploaded files. Active sign-ins
-and the Scanify connection key are not included.
+Use a fresh clone for a private transfer. The older bundled data-snapshot is a separate test snapshot without your current logins. Git pulls do not synchronize live data.
 
-1. Clone or download this repository.
-2. Set up Python and `.venv` as described above (`pip install -r requirements.txt`).
-3. Double-click **Restore data snapshot.cmd**. It copies the snapshot into `data\`
-   (it refuses if `data\accounts.sqlite3` already exists, so nothing is overwritten).
-4. Double-click **Start FieldLedger.cmd** and open http://127.0.0.1:8784.
-5. Sign in with your usual login, then enter the Scanify key again under Integrations.
+1. Clone the repository and follow the Python 3.12 setup above.
+2. Before starting the app, use 7-Zip to extract the separately transferred AES archive into the project root. Confirm that data/accounts.sqlite3 and data/files exist directly inside the project. Never overwrite another workspace.
+3. Run **Start FieldLedger.cmd** and sign in with your existing login. Re-enter the Scanify key under Integrations. Active sessions and the local single-checker test override are excluded.
+4. Follow the OCR setup below for receipt recognition. Keep the archive, its password and the live data folder outside version control. Use one active workspace to avoid divergent records.
 
-To refresh the snapshot from the live data, stop the server and copy `data\accounts.sqlite3`
-and `data\files` into `data-snapshot\`.
+### Continuing development
+
+Start with [Accounts checks](docs/ACCOUNTS_CHECKS.md), [Quality checks](docs/QUALITY.md) and the repository's FieldLedger Architect skill. Draft bill upload opens the file picker directly. Uncertain receipts stay available for review. Merchant QR uploads are separate from receipt uploads and require payment verification. Expense cycles default to 1–10, 11–20 and 21–month end. Wages remain weekly. Attendance, Tracko and live bank integrations are deferred.
 
 ### Reviewed OCR and browser checks
 

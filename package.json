@@ -17,6 +17,7 @@
     "@playwright/test": "^1.65.2",
     "chrome-devtools-mcp": "^1.15.0",
     "esbuild": "^0.25.0",
+    "monocart-coverage-reports": "3.3.2",
     "typescript": "^5.8.0"
   }
 }

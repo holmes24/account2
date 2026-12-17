@@ -1,4 +1,4 @@
-const {test,expect}=require('@playwright/test');
+const {test,expect}=require('./fixture.cjs');
 
 test('QR register links a payment to an existing Xerox line',async({page})=>{
   const credentials={login:'browser-qa',password:'local-browser-fixture'};
@@ -55,8 +55,19 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await page.goto('/#Expenses');
   await page.getByRole('button',{name:'QR payments',exact:true}).click();
   await page.getByRole('button',{name:'All dates',exact:true}).click();
+  await page.getByLabel('QR to').fill('2026-02-20');
+  await page.getByRole('button',{name:'Next period'}).click();
+  await expect(page.getByLabel('QR from')).toHaveValue('2026-02-21');
+  await expect(page.getByLabel('QR to')).toHaveValue('2026-02-28');
+  await page.getByRole('button',{name:'All dates',exact:true}).click();
   await page.getByRole('button',{name:'+ Upload QR'}).click();
   const form=page.locator('.qri-upload');
+  await form.getByText('+ New supervisor').click();
+  const dialog=page.getByRole('dialog');
+  await dialog.locator('input').first().fill('Inline QR supervisor');
+  await dialog.getByPlaceholder('Select or type a new PC').fill('Fixture PC');
+  await dialog.getByRole('button',{name:'Save',exact:true}).click();
+  await expect(form.locator('[name=supervisor] option:checked')).toContainText('Inline QR supervisor');
   await form.locator('[name=supervisor]').selectOption(String((await sheet()).supervisor));
   await form.locator('[name=date]').fill('2026-12-10');
   await expect(form.locator('[name=category]')).toHaveCount(0);
@@ -72,10 +83,13 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await page.getByRole('button',{name:/View QR #/}).click();
   await expect(page.getByRole('dialog').locator('img')).toBeVisible();
   await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
+  await page.getByLabel(/^Reference for QR/).fill('TEST-UTR-30');
   await page.getByLabel(/^Paid for QR/).fill('30');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Confirm selected (1)'}).click();
   await expect(page.getByText(/1 awaiting allocation/)).toContainText('₹30.00 confirmed');
+  await page.getByRole('button',{name:'Confirmed 1',exact:true}).click();
+  await expect(page.getByText('TEST-UTR-30',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:/Confirm selected/})).toHaveCount(0);
   await expect(page.getByText('All supervisors · 1 confirmed · ₹30.00')).toBeVisible();
   async function pending(date){
@@ -145,15 +159,18 @@ test('linking a pending QR reuses the manual company amount exactly once',async(
   expect(Number(before.settlement.payable)).toBe(10);
   await page.goto('/#Expenses');
   const img=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
-  const {id:qr}=await (await page.request.post('/api/qr-inbox',{multipart:{
-    date:'2026-12-16',token:'pending-for-existing',supervisor:String(before.supervisor),
-    file:{name:'example.png',mimeType:'image/png',buffer:Buffer.from(img,'base64')}
-  }})).json();
   await page.getByRole('button',{name:'All dates',exact:true}).click();
   const open=()=>page.getByRole('button',{name:'Match existing Xerox',exact:true}).click();
   await open();
   const amount=page.getByLabel('Xerox company QR, line 1');
   await amount.fill('50');
+  await page.getByRole('dialog').getByRole('button',{name:'Upload bill',exact:true}).click();
+  await expect(page.getByText('Save expense lines before uploading a bill.')).toBeVisible();
+  const {id:qr}=await (await page.request.post('/api/qr-inbox',{multipart:{
+    date:'2026-12-16',token:'pending-for-existing',supervisor:String(before.supervisor),
+    file:{name:'example.png',mimeType:'image/png',buffer:Buffer.from(img,'base64')}
+  }})).json();
+  await expect(amount).toHaveValue('50');
   await page.getByRole('button',{name:'Select QR'}).click();
   const use=page.getByLabel('Use QR '+qr);
   await expect(use).toBeEnabled();

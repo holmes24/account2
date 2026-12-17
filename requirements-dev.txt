@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==8.4.2
+coverage==7.10.7
+PyYAML==6.0.3

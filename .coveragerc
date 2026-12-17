@@ -1,0 +1,21 @@
+[run]
+source = .
+relative_files = True
+branch = True
+omit =
+    */test_*.py
+    tests/*
+    browser-tests/*
+    tools/*
+    .venv*/*
+    .publish-checkout/*
+    .uv-cache/*
+    outputs/*
+    data*/*
+    node_modules/*
+    run_tests.py
+    run_fieldledger.py
+
+[report]
+precision = 1
+skip_empty = True

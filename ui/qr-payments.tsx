@@ -3,7 +3,8 @@ import React,{useState} from 'react';
 import {api} from './lib';
 import {Busy,DataTable,ErrorText,L,Note,Section,ddmmyyyy,inr,useLoad} from './workbench';
 import {AdvanceForm} from './supervisor-settlement';
-import {expensePeriod} from './periods';
+import {PersonDialog} from './field-team';
+import {configuredPeriod} from './periods';
 
 const endpoint='supervisor-expenses/qr';
 function newEntry(){
@@ -13,18 +14,19 @@ function newEntry(){
 }
 
 export function QrPayments({canWrite,open}:any){
- const [opts,err]=useLoad<any>('supervisor-expenses/options');
+ const [opts,err,reloadPeople]=useLoad<any>('supervisor-expenses/options');
  const [tab,mode]=useState(0);
  if(err)return <ErrorText e={err}/>;
  if(!opts)return <p>Loading QR payments…</p>;
  return <div className="wb-grid">
   <div className="tabs">{['QR inbox','Company QR','Against QR advance'].map((label,i)=><button key={label} className={tab===i?'active':''} onClick={()=>mode(i)}>{label}</button>)}</div>
-  {tab===0?<QrInbox opts={opts} canWrite={canWrite} open={open}/>:<Register key={tab} advance={tab===2} opts={opts} canWrite={canWrite} open={open}/>}
+  {tab===0?<QrInbox reloadPeople={reloadPeople} opts={opts} canWrite={canWrite} open={open}/>:<Register reloadPeople={reloadPeople} key={tab} advance={tab===2} opts={opts} canWrite={canWrite} open={open}/>}
  </div>
 }
 
-function Register({advance,opts,canWrite,open}:any){
+function Register({reloadPeople,advance,opts,canWrite,open}:any){
  const [data,error,reload]=useLoad<any>(endpoint);
+ const [adding,add]=useState(false);
  const [form,set]=useState(newEntry);
  const [target,select]=useState('');
  const [sheetId,pick]=useState('');
@@ -37,7 +39,7 @@ function Register({advance,opts,canWrite,open}:any){
  const sheet=drafts.find(x=>String(x.id)===sheetId)||(drafts.length===1?drafts[0]:null);
  const matches=data.lines.filter(x=>x.sheet===sheet?.id&&x.date===form.date&&x.category===form.category);
  const destination=target||(matches.length?'':'new');
- const period=expensePeriod(form.date);
+ const period=configuredPeriod(form.date,opts.cycles,form.supervisor,form.ulb);
  const advances=data.advances.filter(x=>x.supervisor===supervisor?.id&&x.date<=form.date&&Number(x.left)>0);
  const rows=data.items.filter(x=>!!x.advance===advance);
  function update(patch:any){
@@ -57,6 +59,10 @@ function Register({advance,opts,canWrite,open}:any){
     <L label="Payment date"><input type="date" value={form.date} onChange={e=>update({date:e.target.value,advance:''})}/></L>
     <L label="Field supervisor"><select value={form.supervisor} onChange={e=>{const s=opts.supervisors.find(x=>String(x.id)===e.target.value);update({supervisor:e.target.value,ulb:s?.ulb||'',advance:''})}}>
      <option value="">Choose supervisor…</option>{opts.supervisors.map(x=><option key={x.id} value={x.id}>{x.name} · {x.code}</option>)}</select></L>
+    <button type="button" className="soft small" onClick={()=>add(true)}>+ New supervisor</button>
+    {adding&&<PersonDialog kind="fs" close={()=>add(false)} saved={r=>{
+     add(false);update({supervisor:String(r.id),ulb:r.ulb,advance:''});void reloadPeople();
+    }}/>}
     <L label="ULB"><input list="qr-ulbs" placeholder="Type or select ULB" value={form.ulb} onChange={e=>update({ulb:e.target.value})}/><datalist id="qr-ulbs">{opts.ulbs.map(x=><option key={x} value={x}/>)}</datalist></L>
     <L label="Expense head"><select value={form.category} onChange={e=>update({category:e.target.value})}><option value="">Choose head…</option>{opts.categories.map(x=><option key={x}>{x}</option>)}</select></L>
     {advance&&<><L label="QR advance"><select value={form.advance} onChange={e=>set({...form,advance:e.target.value})}><option value="">Choose advance…</option>{advances.map(x=><option key={x.id} value={x.id}>#{x.id} · {ddmmyyyy(x.date)} · {inr(x.left)} unspent · {x.note}</option>)}</select></L>

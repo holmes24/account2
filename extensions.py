@@ -193,6 +193,11 @@ def build_router(user):
     # ---------------- Wage comparison ----------------
     import wage_comparisons as wc
 
+    @r.get("/wage-comparisons/rates")
+    def approved_rates(app_id: str, wage_type: str, start: str, u=Depends(user)):
+        with connect() as db:
+            return wc.rate_history(db, u, app_id, wage_type, start)
+
     @r.get("/wage-comparisons")
     def wc_list(status: str = "", ulb: str = "", u=Depends(user)):
         with connect() as db:
@@ -252,6 +257,20 @@ def build_router(user):
                    supervisor:int=0, ulb:str="", category:str="", scoped:bool=False, u=Depends(user)):
         with connect() as db:
             return inbox.listing(db,u,start,end,search,status,page,supervisor,ulb,category,scoped)
+
+    @r.get("/expense-exceptions")
+    def expense_exceptions(u=Depends(user)):
+        se.writer(u)
+        with connect() as db:
+            return dict(db.execute(f"""SELECT
+                (SELECT count(*) FROM fs_bill WHERE status='To check') bills,
+                (SELECT count(*) FROM fs_upload WHERE status='Open') comparisons,
+                (SELECT count(*) FROM fs_qr_upload WHERE dismissed IS NULL AND paid IS NULL) pending,
+                (SELECT count(*) FROM fs_qr_upload q WHERE dismissed IS NULL AND {inbox.AVAILABLE}>0) unmatched,
+                (SELECT count(*) FROM fs_adjust h JOIN fs_expense_sheet e ON e.id=h.sheet
+                 WHERE e.status IN ('Submitted','Approved') AND h.kind='hold'
+                 AND round(100*h.amount)>coalesce((SELECT sum(round(100*r.amount)) FROM fs_adjust r
+                     WHERE r.kind='release' AND r.hold_ref=h.id),0)) holds""").fetchone())
 
     @r.get("/qr-inbox/categories")
     def inbox_categories(u=Depends(user)):
@@ -404,10 +423,10 @@ def build_router(user):
             return {"items": sb.listing(db, u, supervisor, status)}
 
     @r.post("/supervisor-expenses/bills")
-    async def fs_bill_upload(supervisor: int = Form(...), auto: bool = Form(False), file: UploadFile = File(...), u=Depends(user)):
+    async def fs_bill_upload(supervisor: int = Form(...), draft: int = Form(0), auto: bool = Form(False), file: UploadFile = File(...), u=Depends(user)):
         raw = await file.read(sb.MAX_BYTES + 1)
         with transaction() as db:
-            return sb.upload(db, u, supervisor, file.filename, raw, auto=auto)
+            return sb.upload(db, u, supervisor, file.filename, raw, auto=auto, draft=draft)
 
     @r.get("/supervisor-expenses/bills/drafts")
     def fs_bill_drafts(supervisor: int, u=Depends(user)):
@@ -552,19 +571,30 @@ def build_router(user):
     def save_expense_cycle(p: dict, u=Depends(user)):
         with transaction() as db:
             se.writer(u)
-            start, end = se._period(p)
+            from database import audit
             scope = str(p.get("scope", ""))
             if scope.startswith("sup:"):
                 se._supervisor(db, int(scope[4:]))
             elif not (scope == "accounts" or scope.startswith("ulb:") and scope[4:].strip()):
                 raise ValueError("Choose a valid cycle scope.")
-            db.execute("INSERT INTO fs_cycle(scope,start,end) VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET start=excluded.start,end=excluded.end", (scope,start,end))
+            old = db.execute("SELECT start,end FROM fs_cycle WHERE scope=?", (scope,)).fetchone()
+            before = " to ".join(old) if old else "default"
+            if p.get("reset") is True:
+                db.execute("DELETE FROM fs_cycle WHERE scope=?", (scope,))
+                after = "default"
+            else:
+                start, end = se._period(p)
+                db.execute("INSERT INTO fs_cycle(scope,start,end) VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET start=excluded.start,end=excluded.end", (scope,start,end))
+                after = f"{start} to {end}"
+            audit(db,u["id"],"Expense cycle changed","fs_cycle",None,f"{scope}: {before} -> {after}")
             return {"saved": True}
 
     @r.get("/supervisor-expenses")
-    def fs_list(search: str = "", pc: str = "", supervisor: str = "", ulb: str = "", start: str = "", end: str = "", u=Depends(user)):
+    def fs_list(summary: bool = False, page: int = -1, archived: bool = False, search: str = "", pc: str = "", supervisor: str = "", ulb: str = "", start: str = "", end: str = "", u=Depends(user)):
         with connect() as db:
-            return {"items": se.listing(db, u, search, pc, supervisor, ulb, start, end)}
+            if page != -1:
+                return se.listing(db, u, search, pc, supervisor, ulb, start, end, page, archived)
+            return {"items": se.listing(db, u, search, pc, supervisor, ulb, start, end, summary=summary)}
 
     @r.post("/supervisor-expenses")
     def fs_add_bill(p: dict, u=Depends(user)):

@@ -504,6 +504,15 @@ class WageComparisons(Base):
         c = self.acct.get(f"/api/wage-comparisons/{cid}").json()
         self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Submit", version=c["version"])))
         self.checks("wage", cid)
+        self.assertEqual(self.acct.post("/api/wage-comparisons", json=body).status_code, 400)
+        rates = "/api/wage-comparisons/rates?app_id=3098&wage_type=Regular%20wages&start=2026-08-10"
+        self.assertEqual(self.ok(self.acct.get(rates)), [])
+        self.assertEqual(self.field.get(rates).status_code, 400)
+        version = self.ok(self.acct.get(f"/api/wage-comparisons/{cid}"))["version"]
+        self.ok(self.sig.post(f"/api/wage-comparisons/{cid}/action",json=dict(action="Approve",version=version)))
+        prior = self.ok(self.acct.get(rates))
+        self.assertEqual([(r["name"],r["rate"]) for r in prior],[("Worker B","8")])
+        self.assertEqual(self.ok(self.acct.get(rates.replace("08-10","08-09"))),[])
         snap = [s for s in self.acct.get("/api/scanify/snapshots?kind=property_counts").json() if s["id"] == job["snapshot"]][0]
         self.assertEqual(snap["locked"], 1, "A snapshot used for approval is locked")
 
@@ -1176,6 +1185,23 @@ class SupervisorExpenses(Base):
         self.ok(self.acct.post("/api/supervisor-payments", json=pay))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["paid"], s["pay"]["balance"]), ("Part paid", "200", "300"))
+        # The same approved amount, transfer and balance must reach the read API.
+        key = f"expense-{sid}"
+        outstanding = self.ok(self.acct.get("/api/v1/payables"))
+        item = next(x for x in outstanding if x["key"] == key)
+        self.assertEqual((item["state"], item["approved"], item["paid"], item["left"]),
+                         ("Part paid", "500", "200", "300"))
+        query = dict(type="expense", status="Part paid", q=s["name"])
+        work = self.ok(self.acct.get("/api/v1/work", params=query))
+        self.assertIn(key, {x["key"] for x in work["items"]})
+        self.assertEqual(self.ok(self.field.get("/api/v1/work", params=query))["items"], [])
+        ledger = self.ok(self.acct.get("/api/v1/ledger", params={"q": "FSUTR0001"}))
+        self.assertEqual(ledger["total"], 1)
+        self.assertEqual(ledger["items"][0]["record_id"], sid)
+        totals = self.ok(self.acct.get("/api/v1/ledger/total", params={"q": "FSUTR0001"}))
+        self.assertEqual((totals["total"], totals["count"]), ("200", 1))
+        for route in ("payables", "ledger", "ledger/total"):
+            self.assertIn(self.field.get("/api/v1/" + route).status_code, (400, 403))
         over = self.acct.post("/api/supervisor-payments", json=dict(pay, items=[dict(sheet=sid, utr="FSUTR0002", amount="301")]))
         self.assertIn("more than", over.json()["detail"])
         self.assertEqual(self.acct.post("/api/supervisor-payments", json=dict(pay, items=[dict(sheet=sid, utr="FSUTR0001")])).status_code, 400, "UTR reuse")
@@ -1295,11 +1321,15 @@ class SupervisorExpenses(Base):
         vals = [c.value for c in bank[head + 1]]
         self.assertEqual((vals[names.index("DEDUCTIONS")], vals[names.index("ADVANCE ADJUSTED")], vals[names.index("AMOUNT")]), (418, 2000, 454.31))
         self.ok(self.acct.post("/api/supervisor-payments", json=dict(signed_sheet=True, paid_on="2026-09-12", items=[dict(sheet=sid, utr="NWUTR454")])))
-        nxt = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=s["supervisor"], period_start="2026-08-22", period_end="2026-08-30",
+        conflict = self.acct.post("/api/supervisor-expenses", json=dict(supervisor=s["supervisor"], period_start="2026-08-22",
+            period_end="2026-08-30", overlap="separate", lines=[L(25, "Copies", {"Xerox":"40"})]))
+        self.assertEqual(conflict.status_code,400)
+        self.assertIn("overlap approved",conflict.text)
+        nxt = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=s["supervisor"], period_start="2026-08-23", period_end="2026-08-30",
                                                                            overlap="separate", lines=[L(25, "Copies", {"Xerox": "40"})])))["id"]
         n = self.ok(self.acct.get(f"/api/supervisor-expenses/{nxt}"))["settlement"]
         self.assertEqual((n["last_paid"]["source"], n["last_paid"]["date"], n["last_paid"]["amount"]), ("app", "2026-09-12", "454.31"))
-        self.assertTrue(n["last_notes"], "Starts inside the last paid period")
+        self.assertFalse(n["last_notes"], "Starts after the last paid period")
 
     def test_hold_release_and_advance_return(self):
         mk = lambda sup, a, b, d, amt: self.ok(self.acct.post("/api/supervisor-expenses", json=dict(
@@ -1500,7 +1530,7 @@ class SupervisorExpenses(Base):
         up = lambda name: self.ok(self.acct.post("/api/supervisor-expenses/bills", data=dict(supervisor=str(sup)), files=dict(file=(name, png.getvalue(), "image/png"))))
         first = up("ticket.png")
         monthly = self.ok(self.acct.post("/api/supervisor-expenses", json=dict(supervisor=sup,
-            period_start="2026-10-01", period_end="2026-10-31",
+            period_start="2026-10-01", period_end="2026-10-28",
             lines=[dict(date="2026-10-01",description="Copies",amounts={"Xerox":"10"})])))["id"]
         self.ok(self.acct.post(f"/api/supervisor-expenses/{monthly}/action",json=dict(action="Submit")))
         self.checks("expense", monthly)
@@ -1511,6 +1541,10 @@ class SupervisorExpenses(Base):
         self.assertEqual([x["status"] for x in items], ["To check"])
         self.assertEqual(self.acct.get(f"/api/supervisor-expenses/bills/{first['id']}/file").status_code, 200)
         self.assertEqual(self.acct.post(f"/api/supervisor-expenses/bills/{first['id']}/add", json=dict(date="2026-10-29", category="", amount="30")).status_code, 400, "Category needed")
+        blocked = self.acct.post(f"/api/supervisor-expenses/bills/{first['id']}/add",
+            json=dict(date="2026-10-28", category="Travelling", amount="30"))
+        self.assertEqual(blocked.status_code,400)
+        self.assertIn("overlap approved",blocked.text)
         out = self.ok(self.acct.post(f"/api/supervisor-expenses/bills/{first['id']}/add", json=dict(date="2026-10-29", category="Travelling", amount="30", description="Pendhar to Belapur")))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{out['id']}"))
         self.assertNotEqual(out["id"], monthly)
@@ -1857,6 +1891,43 @@ class ProcessSheetDec2026(Base):
         self.assertTrue(send(True)["duplicate"])
         self.assertEqual(float(get()["total"]),350)
 
+    def test_historical_review_beyond_first_500(self):
+        import review_flow as rf
+        from database import transaction
+        sid = self._sheet("Timeline archive test","2020-01-01","2020-01-10")
+        with transaction() as db:
+            db.execute("SAVEPOINT history_test")
+            db.execute("""WITH RECURSIVE days(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM days WHERE n<501)
+                INSERT INTO fs_expense_sheet(supervisor,period_start,period_end,name,created,modified)
+                SELECT e.supervisor,date('2021-01-01','+'||n||' days'),date('2021-01-01','+'||n||' days'),
+                    e.name,e.created,e.modified FROM days,fs_expense_sheet e WHERE e.id=?""",(sid,))
+            records = rf.timeline(db, {"role":"Accounts"}, "Expenses", "2020-01-05", "2020-01-05")
+            self.assertIn(sid, [r["id"] for r in records])
+            import supervisor_expenses as se
+            page = se.listing(db, {"role":"Accounts"}, search="Timeline archive test",page=10)
+            self.assertEqual((page["count"],len(page["items"])),(502,2))
+            db.execute("ROLLBACK TO history_test")
+            db.execute("RELEASE history_test")
+
+    def test_active_approved_period_and_receipt_review(self):
+        from supervisor_bills import guess
+        from database import transaction
+        g = guess("Xerox\nDate 12/12/2025\nRs 3O/-", "2025-12-13")
+        self.assertEqual((g["amount"],g["review_amount"]), ("30",True))
+        self.assertEqual(guess("Xerox\n12/12/2025\nRs 3O/-\nINR 40", "2025-12-13")["amount"], "")
+        self.assertEqual(guess("Xerox\n12/12/2025\n₹ I5O.OO", "2025-12-13")["amount"], "150.00")
+        sid = self._sheet("Approval boundary", "2025-12-01", "2025-12-10")
+        url = "/api/supervisor-expenses"
+        page = self.ok(self.acct.get(url+"?page=0&search=Approval%20boundary"))
+        self.assertEqual((page["count"],page["items"][0]["id"]), (1,sid))
+        sup = page["items"][0]["supervisor"]
+        with transaction() as db:
+            db.execute("UPDATE fs_expense_sheet SET status='Approved' WHERE id=?", (sid,))
+        result = self.acct.post(url,json=dict(supervisor=sup,period_start="2025-12-10",
+            period_end="2025-12-20",overlap="separate",lines=[dict(date="2025-12-10",amounts={"Xerox":"40"})]))
+        self.assertEqual(result.status_code,400)
+        self.assertIn("overlap approved",result.text)
+
     def test_archived_month_does_not_lock_new_receipt_cycle(self):
         from database import transaction, now
         from unittest.mock import patch
@@ -1926,6 +1997,8 @@ class ProcessSheetDec2026(Base):
         payment = dict(id=q["id"],amount="300",reference="demoRef01")
         self.assertEqual(self.field.post(url+"/confirm",json=dict(items=[payment])).status_code,400)
         self.assertEqual(self.ok(confirm(payment))["linked"],0)
+        self.assertGreaterEqual(self.ok(self.acct.get("/api/expense-exceptions"))["unmatched"],1)
+        self.assertEqual(self.field.get("/api/expense-exceptions").status_code,400)
         self.assertEqual(confirm(payment).status_code,400)
         self.assertEqual(Decimal(sheet()["settlement"]["payable"]),260)
         self.assertFalse(sheet()["lines"][0].get("qr_links"))

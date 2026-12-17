@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./fixture.cjs');
 const AxeBuilder = require('@axe-core/playwright').default;
 
 test('accounts workspace, wage navigation and claim analytics', async ({ page, request }) => {
@@ -89,3 +89,30 @@ async function checkAccessibility(page) {
   const findings = audit.violations.map(v => ({rule:v.id, nodes:v.nodes.map(n => n.target)}));
   expect(findings).toEqual([]);
 }
+
+test('approved FE team rate is suggested and remains editable',async({page})=>{
+ const session=await (await page.request.get('/api/session')).json();
+ const login=await page.request.post(session.setup?'/api/setup':'/api/login',{data:{
+    login:'browser-qa',password:'local-browser-fixture',name:'Test accounts'}});
+ expect(login.ok()).toBe(true);
+ const worker='Mira X Uma FE';
+ const snapshot={id:501,kind:'property_counts',from_date:'2026-12-08',to_date:'2026-12-14'};
+ await page.route('**/api/scanify/ulbs',route=>route.fulfill({json:[{app_id:'51',name:'Fixture City'}]}));
+ await page.route('**/api/scanify/snapshots?*',route=>route.fulfill({json:[snapshot]}));
+ await page.route('**/api/scanify/snapshots/501',route=>route.fulfill({json:{...snapshot,records:[
+    {qr_emp_id:17,emp_name:worker,worker_type:'FE',categories:{H:{value:10}}}]}}));
+ await page.route('**/api/wage-comparisons/rates?*',route=>route.fulfill({json:[
+    {id:11,qr_emp_id:17,scanify_name:worker,role:'FE',basis:'Per plate',name:'',period_to:'2026-12-07',rate:'8'}]}));
+ await page.goto('/#Wages');
+ await page.getByRole('button',{name:'FE wages',exact:true}).click();
+ await page.getByRole('button',{name:'New FE wage sheet'}).click();
+ await page.locator('select[aria-label="ULB"]').selectOption('51');
+ await page.locator('select').filter({has:page.locator('option[value="501"]')}).selectOption('501');
+ const rate=page.getByLabel('Rate for '+worker);
+ await expect(rate).toHaveValue('');
+ await page.getByRole('button',{name:/Use ₹8/}).click();
+ await expect(rate).toHaveValue('8');
+ await expect(page.getByText('Team wage ₹80')).toBeVisible();
+ await rate.fill('9');
+ await expect(page.getByText('Team wage ₹90')).toBeVisible();
+});

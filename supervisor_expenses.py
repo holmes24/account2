@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS fs_expense_line(id INTEGER PRIMARY KEY, sheet INTEGER
   bill TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS fs_expense_history(id INTEGER PRIMARY KEY, sheet INTEGER NOT NULL REFERENCES fs_expense_sheet, version INTEGER NOT NULL,
   actor INTEGER REFERENCES person, event TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', time TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_fs_period ON fs_expense_sheet(period_start DESC,id DESC);
 CREATE INDEX IF NOT EXISTS ix_fs_line_sheet ON fs_expense_line(sheet);
 CREATE INDEX IF NOT EXISTS ix_fs_history_sheet ON fs_expense_history(sheet);
 """
@@ -509,6 +510,14 @@ ACTIVE_SHEET = ("NOT EXISTS (SELECT 1 FROM fs_sheet_archive ar WHERE ar.sheet=fs
                 "AND ar.version=fs_expense_sheet.version)")
 
 
+def _protect_approved(db, supervisor, start, end):
+    conflict = db.execute(f"""SELECT id FROM fs_expense_sheet WHERE supervisor=?
+        AND period_start<=? AND period_end>=? AND status='Approved' AND {ACTIVE_SHEET} LIMIT 1""",
+        (supervisor, end, start)).fetchone()
+    if conflict:
+        require(False, f"These dates overlap approved expense sheet #{conflict[0]}. Review the original sheet before adding a bill.")
+
+
 def overlapping(db, supervisor, start, end, exclude=None):
     """The supervisor's other sheets whose expense period shares at least one day with start..end."""
     return rows(db, "SELECT id,version,period_start,period_end FROM fs_expense_sheet WHERE supervisor=? AND period_start<=? AND period_end>=? "
@@ -539,6 +548,8 @@ def _save_bill(db, u, p):
     submitted = day(p["submitted_on"]) if p.get("submitted_on") else ""
     bill = clean(p.get("bill"), 200)
     existing = _find_sheet(db, sid_sup, *period)
+    if not existing:
+        _protect_approved(db, sid_sup, *period)
     if p.get("into_sheet"):
         target = one(db, "SELECT * FROM fs_expense_sheet WHERE id=?", (int(p["into_sheet"]),))
         require(target["supervisor"] == sid_sup, "That sheet belongs to another supervisor.")
@@ -863,7 +874,7 @@ def signed(f):
                 released=f["release"], old_balance=f["old_balance"], net_payable=fmt(-owes) if owes > 0 else f["payable"])
 
 
-def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
+def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", page=None, archived=False, summary=False):
     reader(u)
     sql = ("SELECT e.id,e.supervisor,s.code supervisor_code,e.name,e.phone,e.ulb,e.pc_name,e.period_start,e.period_end,e.submitted_on,"
            "e.version,e.modified,e.status,EXISTS(SELECT 1 FROM fs_sheet_archive a WHERE a.sheet=e.id AND a.version=e.version) archived_in_register,"
@@ -886,8 +897,26 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
     if end:
         sql += " AND e.period_start<=?"
         args.append(day(end))
-    out = rows(db, sql + " ORDER BY e.period_start DESC,e.name COLLATE NOCASE", args)
+    if page is not None:
+        require(page >= 0, "Choose a valid page.")
+        if not archived:
+            sql += " AND NOT EXISTS (SELECT 1 FROM fs_sheet_archive ar WHERE ar.sheet=e.id AND ar.version=e.version)"
+        count = db.execute("SELECT count(*) FROM (" + sql + ")", args).fetchone()[0]
+        page = min(page, max(0, (count - 1) // 50))
+        sql += " ORDER BY e.period_start DESC,e.id DESC LIMIT 50 OFFSET ?"
+        args.append(page * 50)
+    else:
+        sql += " ORDER BY e.period_start DESC,e.name COLLATE NOCASE"
+    out = rows(db, sql, args)
+    import supervisor_payments
+    states = supervisor_payments.pay_states(db, [x["id"] for x in out])
     for x in out:
+        x.update(states[x["id"]])
+        # Home, approvals and payments only need live figures for submitted
+        # sheets and zero-payable approvals (which can have an excess).
+        if summary and x["status"] != "Submitted" and not (
+                x["status"] == "Approved" and not Decimal(x["approved_amount"] or 0)):
+            continue
         x["overlaps"] = len(overlapping(db, x["supervisor"], x["period_start"], x["period_end"], exclude=x["id"]))
         lines = _lines(db, x["id"])
         x["bills_awaited"] = sum(1 for line in lines if (line.get("details") or {}).get("bill_pending"))
@@ -899,10 +928,8 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end=""):
                  over_limit=c["over_limit"], flagged=c["flagged"], **signed(f))
         x["open_uploads"] = db.execute("SELECT count(*) FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status='Open'",
                                        (x["supervisor"], x["period_start"], x["period_end"])).fetchone()[0]
-    import supervisor_payments
-    states = supervisor_payments.pay_states(db, [x["id"] for x in out])
-    for x in out:
-        x.update(states[x["id"]])
+    if page is not None:
+        return dict(items=out, count=count, page=page)
     return out
 
 
@@ -914,6 +941,7 @@ def edit_sheet(db, u, sheet_id, p):
     unlocked(s)
     period = _period({"period_start": p.get("period_start", s["period_start"]), "period_end": p.get("period_end", s["period_end"])})
     if period != (s["period_start"], s["period_end"]):
+        _protect_approved(db, s["supervisor"], *period)
         clash = find_sheet(db, u, s["supervisor"], *period)
         require(not clash, "This supervisor already has a sheet for that period. Add the bill to that sheet instead.")
     header = dict(period_start=period[0], period_end=period[1],
@@ -998,6 +1026,7 @@ def _widen(db, target, period):
     """Stretch a sheet's expense period to cover new lines; refuse if that would equal another sheet's period."""
     start, end = min(target["period_start"], period[0]), max(target["period_end"], period[1])
     if (start, end) != (target["period_start"], target["period_end"]):
+        _protect_approved(db, target["supervisor"], start, end)
         other = db.execute("SELECT id FROM fs_expense_sheet WHERE supervisor=? AND period_start=? AND period_end=? AND id!=?",
                            (target["supervisor"], start, end, target["id"])).fetchone()
         require(not other, "Another sheet already has that combined period. Merge the sheets instead.")
@@ -1194,6 +1223,7 @@ CREATE TABLE IF NOT EXISTS fs_upload(id INTEGER PRIMARY KEY, supervisor INTEGER 
   file_name TEXT NOT NULL, digest TEXT NOT NULL, received TEXT NOT NULL, uploader INTEGER REFERENCES person,
   items TEXT NOT NULL, rows TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Open', final TEXT NOT NULL DEFAULT '',
   settled_by INTEGER REFERENCES person, settled_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_upload_period ON fs_upload(supervisor,period_start,period_end,status);
 """
 _migrate_sheets = migrate
 

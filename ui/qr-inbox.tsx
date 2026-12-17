@@ -1,14 +1,14 @@
+import {configuredPeriod} from './periods';
+import {PersonDialog} from './field-team';
 import React,{useEffect,useState} from 'react';
 import {api,dateStr,Modal} from './lib';
 import {Section,ErrorText,ddmmyyyy,inr} from './workbench';
 
 const rs=(paise:number)=>inr((paise/100).toFixed(2));
-function range(offset=0){
- const d=new Date();
- d.setDate(d.getDate()-(d.getDay()+6)%7+7*offset);
- const start=dateStr(d);
- d.setDate(d.getDate()+6);
- return {start,end:dateStr(d)};
+function range(date:string,opts:any,supervisor?:any){
+ const person=opts?.supervisors?.find(s=>String(s.id)===String(supervisor));
+ const [start,end]=configuredPeriod(date,opts?.cycles,supervisor,person?.ulb);
+ return {start,end};
 }
 function useInbox(filters:any,revision:number,poll=false){
  const [data,set]=useState<any>(),[error,fail]=useState('');
@@ -33,8 +33,9 @@ function useInbox(filters:any,revision:number,poll=false){
  return {data,error};
 }
 
-export function UploadQr({opts,supervisor,date,done}:any){
+export function UploadQr({opts,supervisor,date,done,reloadPeople,minDate,maxDate}:any){
  const [busy,B]=useState(false),[error,E]=useState('');
+ const [adding,add]=useState(false),[selected,choose]=useState('');
  const [token,T]=useState(()=>crypto.randomUUID());
  async function upload(e:React.FormEvent<HTMLFormElement>){
   e.preventDefault();e.stopPropagation();
@@ -43,20 +44,23 @@ export function UploadQr({opts,supervisor,date,done}:any){
   B(true);E('');
   try{
    const r=await api('qr-inbox',body);
-   T(crypto.randomUUID());form.reset();done({...r,date:body.get('date')});
+   T(crypto.randomUUID());form.reset();done({...r,date:body.get('date'),supervisor:body.get('supervisor')});
   }catch(x:any){E(x.message)}finally{B(false)}
  }
- return <form onSubmit={upload} className="qri-upload">
-  {opts&&!supervisor?<label>Supervisor<select name="supervisor" required defaultValue=""><option value="">Choose supervisor</option>
+ return <>{adding&&<PersonDialog kind="fs" close={()=>add(false)} saved={r=>{
+   add(false);choose(String(r.id));void reloadPeople();
+  }}/>}<form onSubmit={upload} className="qri-upload">
+  {opts&&!supervisor?<label>Supervisor<select name="supervisor" required value={selected} onChange={e=>choose(e.target.value)}><option value="">Choose supervisor</option>
    {opts.supervisors.map(s=><option key={s.id} value={s.id}>{s.name} · {s.code} · {s.ulb}</option>)}</select></label>:<input type="hidden" name="supervisor" value={supervisor||0}/>}
-  <label>Expense date<input type="date" required name="date" defaultValue={date||dateStr()}/></label>
+  {opts&&!supervisor&&<button type="button" className="soft small" onClick={()=>add(true)}>+ New supervisor</button>}
+  <label>Expense date<input type="date" required name="date" min={minDate} max={maxDate} defaultValue={date||dateStr()}/></label>
   <label>Merchant QR image<input required type="file" name="file" accept="image/png,image/jpeg,image/webp" onChange={()=>T(crypto.randomUUID())}/></label>
   <button disabled={busy} className="primary">{busy?'Reading…':'Send QR'}</button><ErrorText e={error}/>
- </form>
+ </form></>
 }
 
-export function QrInbox({opts,canWrite,open,field=false}:any){
- const [filters,F]=useState({...range(),status:'',search:'',page:0});
+export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
+ const [filters,F]=useState({...range(dateStr(),opts),status:'',search:'',page:0});
  const [version,refresh]=useState(0),[upload,U]=useState(false),[message,M]=useState(''),[issue,E]=useState('');
  const [preview,view]=useState<any>(null);
  const [entries,set]=useState<any>({}),[busy,B]=useState(false);
@@ -90,15 +94,20 @@ export function QrInbox({opts,canWrite,open,field=false}:any){
   try{await api('qr-inbox/'+id+'/dismiss',{reason});edit(id,{amount:'',reference:'',bank:'',selected:false});refresh(x=>x+1)}
   catch(x:any){E(x.message)}
  }
+ function adjacent(value:string,direction:number){
+  const current=range(dateStr(),opts);
+  return new Date(Date.parse(value||(direction<0?current.start:current.end))+direction*86400000).toISOString().slice(0,10);
+ }
  const total=counts?.[filters.status||'total']||0;
  return <Section title={field?'Merchant QR':'QR inbox'} sub={field?'Send the QR and expense date. Finance will match the payment to your final expense sheet.':'Record completed payments here or select a pending QR directly in Supervisor expenses or during sheet comparison.'}
    actions={<>{canWrite&&<button className="primary" onClick={()=>U(!upload)}>{upload?'Close upload':'+ Upload QR'}</button>}<button className="soft" onClick={()=>refresh(x=>x+1)}>Refresh</button></>}>
-  {upload&&<UploadQr opts={opts} done={r=>{M('QR #'+r.id+' received · '+(r.merchant||'Verify merchant from image')+' · pending confirmation');U(false);
-    if(!edited)F(f=>({...f,...((f.start&&f.start>r.date)||(f.end&&f.end<r.date)?{start:r.date,end:r.date}:{}),status:'pending',search:'',page:0}));
+  {upload&&<UploadQr opts={opts} reloadPeople={reloadPeople} done={r=>{M('QR #'+r.id+' received · '+(r.merchant||'Verify merchant from image')+' · pending confirmation');U(false);
+    if(!edited)F(f=>({...f,...((f.start&&f.start>r.date)||(f.end&&f.end<r.date)?range(r.date,opts,r.supervisor):{}),status:'pending',search:'',page:0}));
     refresh(x=>x+1)}}/>}
   <div className="qri-tools">
-   <button className="soft small" onClick={()=>change(range(-1))}>Previous week</button>
-   <button className="soft small" onClick={()=>change(range())}>This week</button>
+   <button className="soft small" onClick={()=>change(range(adjacent(filters.start,-1),opts))}>Previous period</button>
+   <button className="soft small" onClick={()=>change(range(dateStr(),opts))}>Current period</button>
+   <button className="soft small" onClick={()=>change(range(adjacent(filters.end,1),opts))}>Next period</button>
    <button className="soft small" onClick={()=>change({start:dateStr(),end:dateStr()})}>Today</button>
    <button className="soft small" onClick={()=>change({start:'',end:''})}>All dates</button>
    <input aria-label="QR from" type="date" value={filters.start} onChange={e=>change({start:e.target.value})}/>
@@ -231,6 +240,7 @@ export function PaymentPicker({supervisor,ulb,period,category,line,lines,apply,c
    const allocation=selected?cents(portion(parts[r.id])):Math.max(0,Math.min(remaining,matchable||room,room));
    return <div className="qri-option" key={r.id}>
     <div className="qri-payee"><a href={'/api/qr-inbox/'+r.id+'/image'} target="_blank" rel="noreferrer">View QR #{r.id}</a> · {ddmmyyyy(r.expense_date)}
+     {r.paid&&remaining>0&&r.expense_date===line.date&&remaining===(matchable||room)&&(!r.category||r.category===category)&&<strong>Same date and amount</strong>}
      <small>{payee(r)}</small>{!r.paid&&r.suggested&&<small>Printed {inr(r.suggested)} · verify payment</small>}</div>
     {!r.paid&&!selected&&!shared[r.id]&&<PendingPayment q={r} info={info(r.id)} fromLine={fromLine(r.id)} edit={v=>edit({...drafts,[r.id]:v})}/>}
     <label><input type="checkbox" aria-label={'Use QR '+r.id} disabled={!selected&&!(allocation>0)} checked={selected}
@@ -294,18 +304,23 @@ export function ComparisonQr({sheet,assignments,assign}:any){
    <thead><tr><th>QR / date</th><th>Merchant / reference</th><th>Paid</th><th>Available</th><th>Apply to expense</th></tr></thead>
    <tbody>{data.items.map(q=>{
     const left=limit(q)-used('id',q.id);
+    const matches=q.paid&&left>0?targets.filter(t=>{
+     const linked=used('row',t.id),manual=cents(t.qr_manual)-linked,capacity=cents(t.qr_capacity)-linked;
+     return t.date===q.expense_date&&(!q.category||q.category===t.category)&&capacity>=left&&(manual>0?manual:capacity)===left&&!assignments.some(a=>a.row===t.id&&a.id===q.id);
+    }):[];
     return <tr key={q.id}>
      <td><a target="_blank" rel="noreferrer" href={'/api/qr-inbox/'+q.id+'/image'}>View QR #{q.id}</a><small>{ddmmyyyy(q.expense_date)}</small></td>
      <td className="qri-payee">{payee(q)}{!q.paid&&q.suggested&&<small>Printed {inr(q.suggested)}</small>}</td>
      <td>{q.paid?rs(q.paid):<PendingPayment q={q} info={info(q.id)} locked={selected(q.id)} edit={v=>edit({...drafts,[q.id]:v})}/>}</td>
      <td>{(q.paid||limit(q))&&Number.isFinite(left)?rs(left):'—'}</td>
-     <td>{!q.paid&&!limit(q)?'Enter paid amount':left>0?<select aria-label={'Expense for QR '+q.id} value="" disabled={!targets.length} onChange={e=>pick(q,Number(e.target.value))}>
+     <td>{!q.paid&&!limit(q)?'Enter paid amount':left>0?<>{matches.length===1&&<button type="button" className="soft small" onClick={()=>pick(q,matches[0].id)}>Suggested · {title(matches[0])}</button>}
+      {matches.length>1&&<small>Multiple matches · check the receipt</small>}<select aria-label={'Expense for QR '+q.id} value="" disabled={!targets.length} onChange={e=>pick(q,Number(e.target.value))}>
        <option value="">{targets.length?'Choose expense…':'Include expenses above first'}</option>
        {targets.map(t=>{
         const capacity=cents(t.qr_capacity)-used('row',t.id),manual=cents(t.qr_manual)-used('row',t.id);
         return <option key={t.id} disabled={capacity<=0||assignments.some(a=>a.row===t.id&&a.id===q.id)} value={t.id}>{title(t)} · {manual>0?'Match '+rs(manual):rs(capacity)+' left'}</option>
        })}
-     </select>:limit(q)?'Selected':'Linked'}
+     </select></>:limit(q)?'Selected':'Linked'}
      {q.links?.map((l,i)=><small key={i}>Sheet #{l.sheet} · {l.category} · {rs(l.paise)}</small>)}</td>
     </tr>
    })}</tbody>

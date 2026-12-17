@@ -17,8 +17,23 @@ export function Pill({v}:{v:any}){const text=String(v??'—');const key=Object.k
 
 export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()=>Promise<void>]{
  const [data,setData]=useState<T|null>(null),[error,setError]=useState('');
- const load=async()=>{if(!path)return;try{setError('');setData(await api(path))}catch(e:any){setError(e.message)}};
- useEffect(()=>{load()},[path,...deps]);
+ const request=React.useRef(0);
+ const current=React.useRef(path);
+ const load=async()=>{
+  const url=current.current;
+  if(!url)return;
+  const id=++request.current;
+  setError('');
+  try{
+   const value=await api(url);
+   if(request.current===id)setData(value);
+  }catch(e:any){if(request.current===id)setError(e.message)}
+ };
+ useEffect(()=>{
+  current.current=path;
+  void load();
+  return ()=>{current.current=null;request.current++};
+ },[path,...deps]);
  return [data,error,load];
 }
 
@@ -28,9 +43,9 @@ export function DataTable({rows,cols,empty='No records',onRow,search=true,initia
  const shown=useMemo(()=>{let out=rows||[];if(q){const t=q.toLowerCase();out=out.filter(r=>cols.some(c=>String(r[c.key]??'').toLowerCase().includes(t)))}
   if(sort){const c=cols.find(x=>x.key===sort);out=[...out].sort((a,b)=>{const k=c?.sortBy||sort;let x=a[k],y=b[k];if(c?.num||c?.money){x=Number(x??-Infinity);y=Number(y??-Infinity)}else{x=String(x??'');y=String(y??'')}return (x<y?-1:x>y?1:0)*dir})}return out},[rows,q,sort,dir]);
  return <div>{(search||toolbar)&&<div className="dt-toolbar">{search&&<label className="dt-search"><Search size={14}/><input value={q} onChange={e=>Q(e.target.value)} placeholder="Search, filter…" aria-label="Search table"/></label>}<span className="muted small">{shown.length} of {rows?.length||0}</span>{toolbar}</div>}
- {shown.length?<div className="dt-wrap"><table className="dt"><thead><tr>{cols.map(c=><th key={c.key} className={c.num||c.money?'num':''}><button className="dt-sort" onClick={()=>{if(sort===c.key)D(-dir);else{S(c.key);D(1)}}}>{c.label}{sort===c.key?(dir>0?' ▲':' ▼'):<ArrowDownUp size={11}/>}</button></th>)}</tr></thead>
- <tbody>{shown.slice(0,limit).map((r,i)=><tr key={r.id??i} onClick={onRow?()=>onRow(r):undefined} className={onRow?'clickable':''}>{cols.map(c=><td key={c.key} className={[c.num||c.money?'num':'',c.cls?c.cls(r):''].join(' ')}>{c.render?c.render(r):c.money?inr(r[c.key]):c.date?ddmmyyyy(r[c.key]):(r[c.key]??'—')}</td>)}</tr>)}</tbody></table>
- {shown.length>limit&&<button className="soft small" onClick={()=>L(limit+pageSize)}>Show more</button>}</div>:<p className="muted pad">{empty}</p>}</div>
+ {shown.length?<div className="dt-wrap"><table className="dt"><thead><tr>{cols.map(c=><th key={c.key} aria-sort={sort===c.key?(dir>0?'ascending':'descending'):undefined} className={c.num||c.money?'num':''}><button className="dt-sort" onClick={()=>{if(sort===c.key)D(-dir);else{S(c.key);D(1)}}}>{c.label}{sort===c.key?(dir>0?' ▲':' ▼'):<ArrowDownUp size={11}/>}</button></th>)}</tr></thead>
+ <tbody>{shown.slice(0,limit).map((r,i)=><tr key={r.id??i} tabIndex={onRow?0:undefined} onKeyDown={e=>{if(onRow&&e.target===e.currentTarget&&e.key==='Enter')onRow(r)}} onClick={onRow?()=>onRow(r):undefined} className={onRow?'clickable':''}>{cols.map(c=><td key={c.key} className={[c.num||c.money?'num':'',c.cls?c.cls(r):''].join(' ')}>{c.render?c.render(r):c.money?inr(r[c.key]):c.date?ddmmyyyy(r[c.key]):(r[c.key]??'—')}</td>)}</tr>)}</tbody></table>
+ {shown.length>limit&&<button className="soft small" onClick={()=>L(limit+pageSize)}>Show more</button>}</div>:<p className="muted pad">{q?'No matches. Try a different search.':empty}</p>}</div>
 }
 
 export function Section({title,sub,actions,children}:any){return <section className="panel wb-section"><header className="wb-head"><div><h2>{title}</h2>{sub&&<p className="muted">{sub}</p>}</div><div className="row gap">{actions}</div></header><div className="wb-body">{children}</div></section>}

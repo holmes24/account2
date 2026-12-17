@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./fixture.cjs');
 
 test('All dates preserves the repeating expense cycle', async ({ page }) => {
   const errors = [];
@@ -50,5 +50,30 @@ test('All dates preserves the repeating expense cycle', async ({ page }) => {
   await expect(page.getByText('Repeating cycle saved.')).toBeVisible();
   await page.getByRole('button', {name:'Show selected period'}).click();
   await expect(page.getByRole('button', {name:'All dates', exact:true})).toHaveAttribute('aria-pressed','false');
+  // Simulate a slow period request completing after a newer All dates response.
+  const previous=url=>url.pathname==='/api/supervisor-expenses' && url.searchParams.get('start')==='2025-12-03';
+  let release;
+  const hold=new Promise(resolve=>{release=resolve});
+  await page.route(previous,async route=>{
+    await hold;
+    await route.fulfill({json:{items:[]}});
+  });
+  const pending=page.waitForRequest(r=>previous(new URL(r.url())));
+  await from.fill('2025-12-03');
+  await pending;
+  const latest=page.waitForResponse(r=>new URL(r.url()).searchParams.get('start')===''
+    && new URL(r.url()).pathname==='/api/supervisor-expenses');
+  await page.getByRole('button',{name:'All dates',exact:true}).click();
+  await latest;
+  const east=page.getByRole('button',{name:'East ULB supervisor',exact:true});
+  await expect(east).toBeVisible();
+  const delayed=page.waitForResponse(r=>previous(new URL(r.url())));
+  release();
+  await (await delayed).finished();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await expect(east).toBeVisible();
+  await page.getByRole('button',{name:'Reset cycle'}).click();
+  await expect(page.getByText('Cycle reset to inherited default.')).toBeVisible();
+  await expect(page.getByText(/Monthly cycle/)).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -432,10 +432,18 @@ def xlsx(db, u, **filters):
 def pay_states(db, ids):
     """{sheet id: (paid, state)} for the sheet list."""
     out = {}
-    for i in ids:
-        s = one(db, "SELECT id,status,approved_amount FROM fs_expense_sheet WHERE id=?", (i,))
-        paid = paid_total(db, i)
-        out[i] = dict(status=s["status"] or "Draft", state=state(s, paid), paid=fmt(paid), approved_amount=s["approved_amount"],
+    for start in range(0, len(ids), 500):
+        group = ids[start:start+500]
+        placeholders = ",".join("?" for _ in group)
+        sheets = rows(db, f"SELECT id,status,approved_amount FROM fs_expense_sheet WHERE id IN ({placeholders})", group)
+        payments = db.execute(f"SELECT sheet,amount FROM fs_payment WHERE reversed IS NULL AND sheet IN ({placeholders})", group)
+        totals = {}
+        for sheet, value in payments:
+            totals[sheet] = totals.get(sheet, Decimal(0)) + _d(value)
+        for s in sheets:
+            i = s["id"]
+            paid = totals.get(i, Decimal(0))
+            out[i] = dict(status=s["status"] or "Draft", state=state(s, paid), paid=fmt(paid), approved_amount=s["approved_amount"],
                       balance=fmt(max(_d(s["approved_amount"]) - paid, Decimal(0))) if s["status"] == "Approved" else None)
     return out
 

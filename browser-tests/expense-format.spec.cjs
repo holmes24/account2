@@ -1,4 +1,4 @@
-const {test,expect}=require('@playwright/test');
+const {test,expect}=require('./fixture.cjs');
 
 test('expense form keeps dates across columns and totals across heads',async({page})=>{
   const credentials={login:'browser-qa',password:'local-browser-fixture'};

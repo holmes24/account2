@@ -31,8 +31,12 @@ async def lifespan(app):
     init(); stop=threading.Event()
     worker=threading.Thread(target=work,args=(stop,),daemon=True); worker.start()
     sync=threading.Thread(target=scanify.work,args=(stop,),daemon=True); sync.start()
-    yield
-    stop.set(); worker.join(timeout=2); sync.join(timeout=2)
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=2)
+        sync.join(timeout=2)
 
 app=FastAPI(title="FieldLedger Accounts API",version="1.0",lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"]+([os.environ["FIELDLEDGER_HOST"]] if os.environ.get("FIELDLEDGER_HOST") else []))

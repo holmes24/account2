@@ -13,3 +13,12 @@ export function expensePeriod(date:string){
  const range=day<=10?[1,10]:day<=20?[11,20]:[21,last];
  return range.map(n=>date.slice(0,8)+String(n).padStart(2,'0'));
 }
+
+export function configuredPeriod(date:string,cycles:any={},supervisor?:any,ulb?:string){
+ if(!date)return ['',''];
+ const range=cycles['sup:'+supervisor]||cycles['ulb:'+ulb]||cycles.accounts;
+ if(!range)return expensePeriod(date);
+ const first=Date.parse(range[0]),last=Date.parse(range[1]),span=last-first+86400000;
+ const offset=Math.floor((Date.parse(date)-first)/span)*span;
+ return [first,last].map(ms=>new Date(ms+offset).toISOString().slice(0,10));
+}

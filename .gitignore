@@ -23,6 +23,10 @@ screenshots-accountant-review/
 .venv-ocr/
 test-results/
 playwright-report/
+.pytest_cache/
+.coverage
+.coverage.*
+.scannerwork/
 
 # Local data backups and SQLite side files
 data-before-restore-*/

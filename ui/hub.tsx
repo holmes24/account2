@@ -12,7 +12,7 @@ const WAITING:any={Submitted:'Sent, waiting for approval','Coordinator confirmed
 export function useWork(on=true,deps:any[]=[]){
  const [wc]=useLoad<any[]>(on?'wage-comparisons?status=':null,deps);
  const [wp]=useLoad<any>(on?'wage-payments/status':null,deps);
- const [fs,,reloadSupervisors]=useLoad<any>(on?'supervisor-expenses':null,deps);
+ const [fs,,reloadSupervisors]=useLoad<any>(on?'supervisor-expenses?summary=true':null,deps);
  return {reloadSupervisors,wc:wc||[],wp:wp||{},fs:fs?.items||[],ready:!!(wc&&fs)};
 }
 
@@ -31,8 +31,8 @@ export function ApprovalHub({openWage,openExpense}:any){
   ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>({id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable,state:'Sent, waiting for approval',sort:x.period_start})),
  ];
  const drafts=wc.filter(c=>c.status==='Draft').length+fs.filter((x:any)=>x.state==='Draft').length;
- return <Section title="Wage sheets and supervisor expenses waiting for approval" sub="Select a sheet to open its details and review the approval actions.">
-  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
+ return <Section title="Sheets awaiting approval" sub="Open a wage or supervisor expense sheet to review it and take action.">
+  <DataTable search={rows.length>0} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
    empty="Nothing is waiting for approval right now."/>
   {drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not yet sent for approval. Drafts are finished on the Wages and Expenses pages.</Note>}
  </Section>;
@@ -47,6 +47,7 @@ function SupervisorPaymentDialog({id,user,close,onChanged}:any){
 
 export function PaymentHub({go,user,openWage}:any){
  const [selected,select]=useState<number|null>(null);
+ const [status,setStatus]=useState('All sheets');
  const {wc,wp,fs,ready,reloadSupervisors}=useWork();
  if(!ready)return null;
  const wages=wc.filter(c=>c.status==='Approved').map(c=>{const p=wp[c.id]||{};const paid=Number(p.paid_amount||0);return {id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type,who:c.ulb,period:period(c.period_from,c.period_to),approved:c.total,paid:String(paid),left:String(Math.max(Number(c.total)-paid,0)),state:p.state||'Unpaid',sort:c.period_from}});
@@ -55,10 +56,13 @@ export function PaymentHub({go,user,openWage}:any){
   state:x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?(Number(x.owes)>0?`Nothing to pay · supervisor owes ${inr(x.owes)}`:'Nothing to pay (advance covered it)'):x.state}));
  const rows=[...wages,...sups];
  const tot=(k:string)=>String(rows.reduce((a:number,r:any)=>a+Number(r[k]||0),0));
- return <Section title="Wages and supervisor expenses: paid and still to pay" sub="Open a wage sheet to pay its remaining workers, or select a supervisor expense sheet to record a payment.">
+ const visible=rows.filter(r=>status==='All sheets'||(status==='Balance due'?Number(r.left)>0:r.state===status));
+ return <Section title="Wages and supervisor expenses" sub="Totals cover all approved sheets. Filter the list to find outstanding payments.">
   <div className="kpis three"><div className="kpi"><small>Approved</small><b>{inr(tot('approved'))}</b></div><div className="kpi"><small>Paid</small><b>{inr(tot('paid'))}</b></div><div className="kpi"><small>Still to pay</small><b>{inr(tot('left'))}</b></div></div>
-  <DataTable search={false} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):select(r.sheet)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',num:true,render:(r:any)=>Number(r.owes)>0?<b style={{color:'#b42318'}} title="The supervisor owes this. It stays on Advances and is not counted in the totals above.">− {inr(r.owes)}</b>:inr(r.left)},{key:'state',label:'Payment'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
-   empty="No approved wage sheets or supervisor expense sheets yet."/>
+  <DataTable search={rows.length>0} rows={visible} toolbar={rows.length>0&&<select aria-label="Sheet payment status" value={status} onChange={e=>setStatus(e.target.value)}>
+    {['All sheets','Balance due','Unpaid','Part paid','Paid'].map(s=><option key={s}>{s}</option>)}
+   </select>} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):select(r.sheet)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',num:true,render:(r:any)=>Number(r.owes)>0?<b style={{color:'#b42318'}} title="The supervisor owes this. It stays on Advances and is not counted in the totals above.">− {inr(r.owes)}</b>:inr(r.left)},{key:'state',label:'Payment'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
+   empty={rows.length?'No sheets match this payment status.':'No approved wage sheets or supervisor expense sheets yet.'}/>
   {selected&&<SupervisorPaymentDialog key={selected} id={selected} user={user} close={()=>select(null)} onChanged={reloadSupervisors}/>}
  </Section>;
 }
@@ -83,6 +87,7 @@ export function NextSteps({go,role,claimsToReview=0}:any){
  const docsToCheck=Number(dash?.metrics?.find((m:any)=>m.key==='documents')?.value||0);
  const n=(x:number,one:string,many:string)=>`${x} ${x===1?one:many}`;
  const accounts=role==='Accounts'||role==='Signatory';
+ const [exceptions,issue]=useLoad<any>(accounts?'expense-exceptions':null,[role]);
  const tasks:{who:string,text:string,where:[string,string?],button:string}[]=[];
  const fsDraft=fs.filter((x:any)=>x.state==='Draft').length;
  const wcDraft=wc.filter((c:any)=>c.status==='Draft').length;
@@ -101,8 +106,13 @@ export function NextSteps({go,role,claimsToReview=0}:any){
  if(role==='PCS'&&waitPC)tasks.push({who:'PC',text:`Confirm ${n(waitPC,'wage sheet','wage sheets')} sent to you`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
  if(role==='Auditor')tasks.push({who:'Auditor',text:'Download the reports you need, or see who changed what',where:['Reports'],button:'Open reports'});
  const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Record an advance',['Advances','Field supervisors']],['Download a report',['Reports']],['How FieldLedger works',['Help']]]:[['Download a report',['Reports']],['How FieldLedger works',['Help']]];
- return <section className="panel wb-section nextsteps"><header className="wb-head"><div><h2>What to do next</h2><p className="muted">{role?`Signed in as ${role==='PCS'?'Project Coordinator':role}. Work through the list from the top.`:'Sign in to see your list.'}</p></div></header>
+ return <section className="panel wb-section nextsteps"><header className="wb-head"><div><h2>What to do next</h2><p className="muted">{role?`Signed in as ${role==='PCS'?'Project Coordinator':role}. Review your pending work.`:'Sign in to see your list.'}</p></div>{role&&<strong className="task-count">{tasks.length} {tasks.length===1?'task':'tasks'}</strong>}</header>
   <div className="wb-body">{role&&(tasks.length?<ol className="todo">{tasks.map(x=><li key={x.text}><span>{x.text}</span><button className="primary small" onClick={()=>go(...x.where)}>{x.button} <ChevronRight size={14}/></button></li>)}</ol>:<p className="alldone">Nothing is waiting for you right now.</p>)}
+   {accounts&&issue&&<p role="alert">Could not load expense exceptions. {issue}</p>}
+   {accounts&&exceptions&&<div className="reviewQueue" role="group" aria-label="Expense exceptions across all dates">
+    {Object.entries({bills:'Bills to check',comparisons:'Sheets to compare',pending:'Unconfirmed QRs',unmatched:'QRs to allocate',holds:'Open holds'}).map(([key,label])=>
+     <button key={key} title="Across all dates" onClick={()=>go('Expenses',['pending','unmatched'].includes(key)?'QR payments':'Supervisor expenses')}><span>{label}</span><strong>{exceptions[key]}</strong></button>)}
+   </div>}
    <div className="quick"><small className="muted">Start something new:</small>{quick.map(([t,w])=><button key={t} className="soft small" onClick={()=>go(...w)}>{t}</button>)}</div></div>
  </section>;
 }

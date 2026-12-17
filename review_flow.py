@@ -316,11 +316,10 @@ def void(db, entity, eid, reason):
 
 # ---------------------------------------------------------------- remarks
 
-def _can_see(db, u, info):
+def _require_sheet_access(u, info):
     if u["role"] in FINANCE or u["role"] == "Auditor":
-        return True
+        return
     require(u["role"] == "PCS" and info["coordinator"] == u["id"], "This sheet belongs to another coordinator.")
-    return True
 
 
 def remarks(db, entity, eid):
@@ -332,7 +331,7 @@ def remarks(db, entity, eid):
 def add_remark(db, u, entity, eid, p):
     info = sheet(db, entity, eid)
     require(u["role"] in FINANCE or u["role"] == "PCS", "An Accounts, Signatory or coordinator login is needed to add a remark.")
-    _can_see(db, u, info)
+    _require_sheet_access(u, info)
     kind = clean(p.get("kind"), 30) or "Query"
     require(kind in REMARK_KINDS, "Choose what kind of remark this is.")
     text = clean(p.get("text"), 1000)
@@ -382,7 +381,7 @@ def _late(db, info, stage, since):
 
 def state(db, u, entity, eid):
     info = sheet(db, entity, eid)
-    _can_see(db, u, info)
+    _require_sheet_access(u, info)
     done = steps(db, entity, eid)
     at = current_stage(db, entity, eid, info)
     plan = []
@@ -498,7 +497,7 @@ def notices(db, u):
 
 def summary(db, u, entity, eid):
     info = sheet(db, entity, eid)
-    _can_see(db, u, info)
+    _require_sheet_access(u, info)
     reader = {"id": u["id"], "role": "Signatory", "name": u["name"]}
     if entity == WAGE:
         import wage_comparisons as wc
@@ -565,10 +564,22 @@ def timeline(db, u, kind="", start="", end=""):
     """When each sheet was received, sent for checking, checked, reviewed, approved and paid."""
     require(u["role"] in FINANCE or u["role"] == "Auditor", "An Accounts, Signatory or Auditor login is needed.")
     ids = []
-    if kind in ("", "Wages"):
-        ids += [(WAGE, r[0]) for r in db.execute("SELECT id FROM wage_comparison WHERE status NOT IN ('Revised') ORDER BY period_from DESC,id DESC LIMIT 500")]
-    if kind in ("", "Expenses"):
-        ids += [(EXPENSE, r[0]) for r in db.execute("SELECT id FROM fs_expense_sheet ORDER BY period_start DESC,id DESC LIMIT 500")]
+    for label, entity, table, first, last in (
+        ("Wages", WAGE, "wage_comparison", "period_from", "period_to"),
+        ("Expenses", EXPENSE, "fs_expense_sheet", "period_start", "period_end"),
+    ):
+        if kind and kind != label:
+            continue
+        where = ["status != 'Revised'"] if entity == WAGE else ["1=1"]
+        args = []
+        if start:
+            where.append(f"{last} >= ?")
+            args.append(start)
+        if end:
+            where.append(f"{first} <= ?")
+            args.append(end)
+        query = f"SELECT id FROM {table} WHERE {' AND '.join(where)} ORDER BY {first} DESC,id DESC"
+        ids.extend((entity, r[0]) for r in db.execute(query, args))
     out = []
     off = _off_days(db)
     for entity, eid in ids:

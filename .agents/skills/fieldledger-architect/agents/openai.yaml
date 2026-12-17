@@ -1,0 +1,4 @@
+interface:
+  display_name: "FieldLedger Architect"
+  short_description: "Review FieldLedger workflows and accounting risks"
+  default_prompt: "Use $fieldledger-architect to trace the proposed change, identify financial risks and verify the affected workflows."
