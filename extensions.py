@@ -261,10 +261,12 @@ def build_router(user):
     @r.get("/expense-exceptions")
     def expense_exceptions(u=Depends(user)):
         se.writer(u)
+        import field_links as fl
         with connect() as db:
             return dict(db.execute(f"""SELECT
                 (SELECT count(*) FROM fs_bill WHERE status='To check') bills,
                 (SELECT count(*) FROM fs_upload WHERE status='Open') comparisons,
+                {fl.waiting_wages(db)} wages,
                 (SELECT count(*) FROM fs_qr_upload WHERE dismissed IS NULL AND paid IS NULL) pending,
                 (SELECT count(*) FROM fs_qr_upload q WHERE dismissed IS NULL AND {inbox.AVAILABLE}>0) unmatched,
                 (SELECT count(*) FROM fs_adjust h JOIN fs_expense_sheet e ON e.id=h.sheet

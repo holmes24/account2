@@ -2,10 +2,11 @@ import {QrInbox,PaymentPicker,ComparisonQr} from './qr-inbox';
 import {CompanyQrAmount,ReviewPanel,LineTools,SheetFacts} from './review-flow';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
-import {Search,Plus,Download,Pencil,UsersRound,X,History,Upload,GitCompare,Printer} from 'lucide-react';
+import {Search,Plus,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
 import {api,sum,Modal} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
+import {SupervisorLinks,SendBack} from './supervisor-links';
 import {PayPanel,StatePill,STATE_LABEL} from './supervisor-pay';
 import {Settlement,AdvancesSection} from './supervisor-settlement';
 
@@ -574,7 +575,7 @@ function UploadForm({opts,preset,close,saved}:any){
  </Modal>;
 }
 
-const UP_PILL:any={Settled:['good','Final sheet saved'],Replaced:['grey','Replaced by a later upload'],Open:['amber','To decide']};
+const UP_PILL:any={Settled:['good','Final sheet saved'],Replaced:['grey','Replaced by a later upload'],Returned:['red','Sent back to supervisor'],Open:['amber','To decide']};
 const upPill=(st:string)=>{const [t,l]=UP_PILL[st]||['grey',st];return <span className={'pill '+t}>{l}</span>};
 const KIND_TONE:any={'Match':'good','Amount differs':'amber','Only in upload':'blue','Only in records':'red','Outside period':'grey'};
 const KIND_LABEL:any={'Match':'Same','Amount differs':'Different amount','Only in upload':'Only on supervisor\'s sheet','Only in records':'Not on supervisor\'s sheet','Outside period':'Outside the period'};
@@ -594,7 +595,7 @@ function CompareView({id,close,changed,canWrite,openSheet}:any){
  const pending=(k:string)=>data.rows.filter((r:any)=>r.kind===k&&!r.decision);
  const bulk=(k:string,choice:string)=>decide(Object.fromEntries(pending(k).map((r:any)=>[r.id,{choice}])));
  const diff=(r:any)=>r.recorded&&r.uploaded?sum([r.uploaded.amount,'-'+r.recorded.amount]):'';
- return <Modal title={`${data.supervisor_name} · ${ddmmyyyy(data.period_start)} to ${ddmmyyyy(data.period_end)}`} sub={`Supervisor's file ${data.file_name}, uploaded ${stamp(data.received)} by ${data.uploader_name||'—'} · ${data.status==='Settled'?'Final sheet saved':data.status==='Replaced'?'Replaced by a later upload':'Waiting for your decisions'}`} onClose={close} wide>
+ return <Modal title={`${data.supervisor_name} · ${ddmmyyyy(data.period_start)} to ${ddmmyyyy(data.period_end)}`} sub={`${data.from_link?`Sent from the supervisor's phone ${stamp(data.received)}`:`Supervisor's file ${data.file_name}, uploaded ${stamp(data.received)} by ${data.uploader_name||'—'}`} · ${data.status==='Settled'?'Final sheet saved':data.status==='Replaced'?'Replaced by a later upload':data.status==='Returned'?'Sent back to supervisor':'Waiting for your decisions'}`} onClose={close} wide>
   <div className="pad">
    {data.stale&&<Note kind="warn">The recorded expenses changed after this sheet was uploaded. Compare again before settling (this clears the decisions). {open&&<Busy cls="textbtn" label="Compare again" run={async()=>{X(await api(`supervisor-expenses/uploads/${id}/recompare`,{}));assign([])}}/>}</Note>}
    <div className="comparisonHead"><div><h3>Comparison progress</h3><p role="status">{data.rows.length-data.undecided} of {data.rows.length} rows decided · {inr(data.final_total)} {data.undecided?'in decided rows':'final sheet total'}</p></div>
@@ -606,7 +607,7 @@ function CompareView({id,close,changed,canWrite,openSheet}:any){
     <tbody>{rowsShown.map((r:any)=>{const dec=r.decision||{};const dd=draft[r.id]??dec.amount??'';return <tr key={r.id} className={!r.decision?'fs-undecided':''}>
      <td>{ddmmyyyy(r.date)}<small>{r.category}</small></td><td><span className={'pill '+KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</span></td>
      <td>{r.recorded?<>{r.recorded.description||'—'}<small>{r.recorded.source&&('Sheet #'+r.recorded.source+' ('+r.recorded.source_status+') ')}{r.recorded.payment_mode}</small></>:'—'}</td><td className="num">{r.recorded?inr(r.recorded.amount):'—'}</td>
-     <td>{r.uploaded?<>{r.uploaded.description||'—'}<small>Excel row {r.uploaded.row}{r.uploaded.payment_mode?' · '+r.uploaded.payment_mode:''}</small></>:'—'}</td><td className="num">{r.uploaded?inr(r.uploaded.amount):'—'}</td>
+     <td>{r.uploaded?<>{r.uploaded.description||'—'}<small>{[data.from_link?'':'Excel row '+r.uploaded.row,r.uploaded.payment_mode,r.uploaded.details?.km&&r.uploaded.details.km+' km',r.uploaded.details?.bill_pending?'Bill will come later':r.uploaded.note].filter(Boolean).join(' · ')}</small>{(r.uploaded.photos||[]).map((p:number,i:number)=><a key={p} className="linklike small" style={{marginRight:8}} href={`/api/supervisor-expenses/bills/${p}/file`} target="_blank" rel="noopener">See bill{r.uploaded.photos.length>1?' '+(i+1):''}</a>)}</>:'—'}</td><td className="num">{r.uploaded?inr(r.uploaded.amount):'—'}</td>
      <td className="num">{diff(r)?inr(diff(r)):''}</td>
      <td>{r.recorded?.protected?'Accounted for on original sheet':open?<span className="row gap"><select aria-label={'Decision for '+r.category+' on '+ddmmyyyy(r.date)} value={dec.choice||''} onChange={e=>decide({[r.id]:e.target.value?{choice:e.target.value,amount:e.target.value==='custom'?(dd||r.uploaded?.amount):undefined}:null})}>{!r.decision&&<option value="">Choose…</option>}{CHOICES[r.kind].map((c:string)=><option key={c} value={c}>{CHOICE_LABEL[c]}</option>)}</select>
       {dec.choice==='custom'&&<input aria-label="Custom final amount" className="fs-amt" inputMode="decimal" value={dd} onChange={e=>Dr({...draft,[r.id]:e.target.value})} onBlur={()=>draft[r.id]!==undefined&&decide({[r.id]:{choice:'custom',amount:draft[r.id],note:dec.note}})}/>}</span>
@@ -630,6 +631,8 @@ function CompareView({id,close,changed,canWrite,openSheet}:any){
      <Busy label={data.undecided?`Decide ${data.undecided} more row${data.undecided>1?'s':''} first`:'Save final sheet'} disabled={!!data.undecided||data.stale} run={async()=>{await api(`supervisor-expenses/uploads/${id}/settle`,{reason,qr_allocations:allocations});await load();X(null);changed()}}/></>}
     {data.status==='Settled'&&!data.sheet&&<Note>Comparison complete. These bills are accounted for on their original sheets. Additional payable: {inr(0)}.</Note>}
     {data.status==='Settled'&&data.sheet&&<div className="fs-next"><div><b>✓ Comparison done.</b> Final sheet saved on {stamp(data.settled_at)}: {inr(data.final?.total)}. The supervisor's expense sheet now shows these final lines.<small>Next step: open the expense sheet and press <b>Send for approval</b>.</small></div>{data.sheet&&openSheet&&<button className="primary" onClick={()=>openSheet(data.sheet)}>Go to the expense sheet →</button>}</div>}
+    {open&&data.from_link&&<SendBack path={`supervisor-submissions/expenses/${id}/return`} done={async()=>{await load();X(null);changed()}}/>}
+    {data.status==='Returned'&&<Note kind="warn">Sent back to the supervisor{data.returned_note?': “'+data.returned_note+'”':''}. Their corrected sheet will come as a new one.</Note>}
     {data.status==='Replaced'&&<Note kind="warn">A later upload of this sheet replaced this one, so nothing needs deciding here. It is kept for reference.</Note>}
    </div>
   </div>
@@ -698,7 +701,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
   <datalist id="fs-pcs">{opts.pcs.map((x:string)=><option key={x} value={x}/>)}</datalist>
   <datalist id="fs-ulbs">{opts.ulbs.map((x:string)=><option key={x} value={x}/>)}</datalist>
   <Section title="Field supervisor expense sheets" sub="Type in the supervisors' paper forms here. Each supervisor has one sheet per expense period: a later bill for the same period is added to the same sheet."
-   actions={<>{canWrite&&<><button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button><button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button></>}<button className="soft" onClick={()=>M({type:'sups'})}><UsersRound size={15}/>PCs and field supervisors</button></>}>
+   actions={<>{canWrite&&<><button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button><button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button></>}{canWrite&&<button className="soft" onClick={()=>M({type:'links'})}><Smartphone size={15}/>Supervisor links</button>}<button className="soft" onClick={()=>M({type:'sups'})}><UsersRound size={15}/>PCs and field supervisors</button></>}>
    <div className="row gap wrap">
     <L label="ULB"><input list="fs-ulbs" placeholder="Type or select a ULB" value={ulb} onChange={e=>{setUlb(e.target.value);selectCycle(e.target.value?'ulb:'+e.target.value:'accounts',opts)}}/><select aria-label="ULB" value={ulb} onChange={e=>{
      const next=e.target.value;
@@ -769,6 +772,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
   {m?.type==='sheet'&&<SheetView key={m.id} id={m.id} initialLines={m.initialLines} opts={opts} user={user} canWrite={canWrite} close={()=>M(null)} changed={refresh} addBill={(preset:any)=>M({type:'bill',preset})} upload={(preset:any)=>M({type:'upload',preset})} compare={(cid:number)=>M({type:'compare',id:cid})} reopen={(sid:number)=>M({type:'sheet',id:sid})}/>}
   {m?.type==='upload'&&<UploadForm opts={opts} preset={m.preset} close={()=>M(null)} saved={async(uid:number)=>{await loadUps();M({type:'compare',id:uid})}}/>}
   {m?.type==='compare'&&<CompareView key={m.id} id={m.id} canWrite={canWrite} close={()=>M(null)} changed={refresh} openSheet={(sid:number)=>M({type:'sheet',id:sid})}/>}
+  {m?.type==='links'&&<SupervisorLinks close={()=>M(null)}/>}
   {m?.type==='sups'&&<FieldTeam canWrite={canWrite} close={()=>M(null)} changed={()=>{refresh();loadOpts()}}/>}
  </>;
 }
@@ -871,7 +875,8 @@ function BillCard({b,opts,drafts,awaited,changed,locked=false}:any){
  const [f,F]=useState<any>({date:g.date||'',category:g.category||'',amount:g.amount||'',description:'',payment_mode:'',into_sheet:''});
  const [err,E]=useState(''),[skip,S]=useState<string|null>(null),[big,Big]=useState(false);
  const fit=drafts.find((d:any)=>f.date&&d.period_start<=f.date&&f.date<=d.period_end);
- const target=locked?String(drafts[0].id):f.into_sheet===''?(fit?String(fit.id):'new'):f.into_sheet;
+ const asked=awaited.some((a:any)=>a.id===g.for_line)?'line:'+g.for_line:'';
+ const target=locked?String(drafts[0].id):f.into_sheet===''?asked||(fit?String(fit.id):'new'):f.into_sheet;
  const late=target.startsWith('line:');
  const add=async()=>{E('');if(locked&&!fit){E('Choose a date within this sheet period.');return}try{if(late)await api(`supervisor-expenses/bills/${b.id}/attach`,{line:Number(target.slice(5))});else await api(`supervisor-expenses/bills/${b.id}/add`,{...f,standard_period:target==='new'&&!fit,into_sheet:target==='new'?'':target});changed()}catch(x:any){E(x.message)}};
  const src=`/api/supervisor-expenses/bills/${b.id}/file`;

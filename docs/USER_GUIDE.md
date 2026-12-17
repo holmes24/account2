@@ -49,3 +49,11 @@ Create a Monday–Sunday roster, or open last week's and select **Prepare next w
 ## 9. Reports and audit
 
 **Reports → Report centre** has 15 reports with ULB, employee, coordinator, date and status filters, exported as Excel or PDF. **Administration → Audit log** lists every important action. The **Auditor** role can read registers, reports and the audit log and can record allocations, attach evidence and review individual expense lines under **Expenses → Expense audit**. The Signatory decides proposed deductions.
+
+## Supervisor links (sheets, bills and QRs from the phone)
+
+1. **Expenses → Supervisor links → Make link**, then **Copy link** and send it to that supervisor only. No login is needed: the link is the key. **Make new link** stops the old one at once.
+2. On the phone (English or Hindi) the supervisor can fill an **Expense sheet** or **Wage sheet**, send **bill photos**, a **payment QR**, or a photo/Excel of a **paper sheet**. Typing is saved as they go. They see whether each sheet is with Accounts, approved or paid.
+3. An expense sheet arrives under **Expenses → Uploaded supervisor sheets**. Compare and decide as usual; its bill photos go onto the saved lines. A wage sheet arrives under **Wages → Wage sheets from supervisors**: press **Start wage sheet**. QRs arrive in **QR payments**.
+4. **Send back to supervisor** returns a sheet with your reason. The supervisor can change a sheet only until Accounts start on it.
+5. The links open only on this computer until **Start supervisor links.cmd** is run. That window gives phones outside an address for the supervisor pages only; Accounts pages stay private. This computer must stay on.

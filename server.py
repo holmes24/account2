@@ -91,6 +91,9 @@ from review_flow import build_router as build_review_router
 app.include_router(build_review_router(user))
 from wage_registers import build_router as build_registers_router
 app.include_router(build_registers_router(user))
+from field_routes import build_router as build_links_router, build_public_router
+app.include_router(build_links_router(user))
+app.include_router(build_public_router())
 from v2_api import build_v2_router
 app.include_router(build_v2_router(user))
 

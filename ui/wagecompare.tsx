@@ -8,6 +8,7 @@ import {Plus,Trash2,Download,FileText,ArrowLeft} from 'lucide-react';
 import {api} from './lib';
 import {SnapshotCounts} from './snapshot-counts';
 import {PayeeBank} from './bank';
+import {WageInbox} from './supervisor-links';
 import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,stamp} from './workbench';
 
 const CATS=['h','s','l','d','m'];
@@ -27,6 +28,7 @@ export function WageComparisons({s,user,seed,clearSeed,openId,clearOpenId}:any){
  const types=['Regular wages','FE wages'];
  if(list?.some(row=>row.wage_type==='Scanning')||kind==='Scanning')types.push('Scanning');
  return <><nav className="tabs" aria-label="Wage type">{types.map(type=><button key={type} className={kind===type?'active':''} aria-pressed={kind===type} onClick={()=>setKind(type)}>{type}</button>)}</nav>
+ {!fe&&kind!=='Scanning'&&['Accounts','Signatory','Auditor'].includes(user?.role)&&<WageInbox canWrite={user?.role!=='Auditor'} openSheet={(id:number)=>O({id})} start={(r:any)=>O({new:true,seed:{ulb_name:r.ulb,from_date:r.period_start,to_date:r.period_end,field_doc:String(r.doc)}})}/>}
  <Section title={kind} sub={fe?'Prepare FE wages directly from Scanify work records.':kind==='Scanning'?'Previously saved scanning wage sheets.':'Compare supervisor counts with Scanify plate counts.'}
   actions={<><select value={status} onChange={e=>St(e.target.value)} aria-label="Status"><option value="">All statuses</option>{['Draft','Submitted','Coordinator confirmed','Approved','Rejected','Revised'].map(x=><option key={x}>{x}</option>)}</select><Reload load={load}/>{kind!=='Scanning'&&<button className="primary" onClick={()=>O({new:true})}><Plus size={15}/>{fe?'New FE wage sheet':'New regular wage sheet'}</button>}</>}>
   <DataTable key={kind} rows={(list||[]).filter(row=>row.wage_type===kind)} onRow={r=>O({id:r.id})} cols={[{key:'id',label:'Ref',render:r=>'WC-'+String(r.id).padStart(5,'0')},{key:'ulb',label:'ULB'},{key:'period_from',label:'Period',render:(r:any)=>`${ddmmyyyy(r.period_from)} – ${ddmmyyyy(r.period_to)}`},{key:'accounts_source',label:'Accounts source',render:r=>r.accounts_source+(r.snapshot?' #'+r.snapshot:'')},...(fe?[]:[{key:'unique_plates',label:'Unique plates',num:true}]),{key:'workers',label:'Workers',num:true},{key:'total',label:'Proposed wages',money:true},{key:'blocking',label:'Issues',num:true,cls:r=>r.blocking?'warn':''},{key:'status',label:'Status',render:r=><Pill v={r.status}/>},{key:'payment',label:'Payment',render:r=>{const x=pay?.[String(r.id)];if(r.status!=='Approved'||!x)return <span className="muted">—</span>;return <span className={'pill '+(x.state==='Paid'?'good':x.state==='Part paid'?'amber':'grey')}>{x.state}{x.state==='Part paid'?` ${x.paid}/${x.payees}`:''}</span>}}]}/>
@@ -37,8 +39,14 @@ function Editor({kind,s,seed,existing,done}:any){
  const week=wageWeek();
  const init=existing?{ulb:existing.ulb,app_id:existing.app_id||'',period_from:existing.period_from,period_to:existing.period_to,wage_type:existing.wage_type,snapshot:existing.snapshot||'',accounts_doc:existing.accounts_doc||'',field_doc:existing.field_doc||'',pcs:existing.pcs||'',note:existing.note||'',
   lines:existing.lines.map(l=>({label:l.label,role:l.role,basis:l.basis,qr_emp_id:l.qr_emp_id??'',actual_staff:l.actual_staff,book_ref:l.book_ref,field:Object.fromEntries(CATS.map(c=>[c,l['field_'+c]??''])),accounts:Object.fromEntries(CATS.map(c=>[c,existing.snapshot?'':(l['acct_'+c]??'')])),days:l.days||'',rate_source:l.rate_source,field_rate:l.field_rate||'',field_amount:l.field_amount||'',remarks:l.remarks,payees:l.payees.map(p=>({name:p.name,rate:p.rate,person:p.person||'',beneficiary:p.beneficiary||''}))}))}
-  :{ulb:seed?.ulb_name||'',app_id:seed?.app_id||'',period_from:seed?.from_date||week[0],period_to:seed?.to_date||week[1],wage_type:kind,snapshot:seed?.id||'',accounts_doc:'',field_doc:'',pcs:'',note:'',lines:[blankLine()]};
+  :{ulb:seed?.ulb_name||'',app_id:seed?.app_id||'',period_from:seed?.from_date||week[0],period_to:seed?.to_date||week[1],wage_type:kind,snapshot:seed?.id||'',accounts_doc:'',field_doc:seed?.field_doc||'',pcs:'',note:'',lines:[blankLine()]};
  const [f,F]=useState<any>(init),[preview,P]=useState<any>(null),[err,E]=useState('');
+ useEffect(()=>{
+  // A supervisor's wage sheet names its ULB: choose the same one in Scanify when exactly one fits.
+  if(!seed?.field_doc||!seed.ulb_name)return;
+  const same=(v:any)=>String(v||'').trim().toLowerCase()===seed.ulb_name.trim().toLowerCase();
+  api('scanify/ulbs').then((all:any[])=>{const hit=all.filter(u=>same(u.local_ulb)||same(u.name));if(hit.length===1)F((p:any)=>p.app_id?p:{...p,app_id:String(hit[0].app_id),ulb:hit[0].local_ulb||hit[0].name})}).catch(()=>{});
+ },[]);
  const [snaps]=useLoad<any[]>(f.app_id?'scanify/snapshots?kind='+'property_counts'+'&app_id='+f.app_id:null,[f.app_id,f.wage_type]);
  const historyKey=f.app_id&&f.period_from&&f.snapshot?'wage-comparisons/rates?'+new URLSearchParams({app_id:f.app_id,start:f.period_from,wage_type:f.wage_type}):null;
  const [rates,setRates]=useState({key:'',values:[] as any[],error:''});
@@ -109,7 +117,7 @@ function Editor({kind,s,seed,existing,done}:any){
    <L label="Work period to"><input type="date" value={f.period_to} onChange={e=>F({...f,period_to:e.target.value})}/></L>
    <L label="Accounts source: Scanify snapshot"><select value={f.snapshot} onChange={e=>{const item=snaps?.find(x=>String(x.id)===e.target.value);R('');P(null);F({...f,snapshot:e.target.value,period_from:item?.from_date||f.period_from,period_to:item?.to_date||f.period_to})}} disabled={!f.app_id}><option value="">{f.app_id?'Select snapshot…':'Choose a Scanify ULB first'}</option>{(snaps||[]).map(x=><option key={x.id} value={x.id}>#{x.id} · {ddmmyyyy(x.from_date)}–{ddmmyyyy(x.to_date)} · {x.source} · {x.status}</option>)}</select></L>
    {!isFE&&<>{existing&&!existing.snapshot&&<L label="Accounts workbook (if no snapshot)"><select value={f.accounts_doc} onChange={e=>F({...f,accounts_doc:e.target.value})}><option value="">None</option>{docs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></L>}
-   <div><L label="Field supervisor sheet"><select value={f.field_doc} disabled={uploading} onChange={e=>{F({...f,field_doc:e.target.value});P(null);R('')}}><option value="">Not attached</option>{docs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></L>
+   <div><L label="Field supervisor sheet"><select value={f.field_doc} disabled={uploading} onChange={e=>{F({...f,field_doc:e.target.value});P(null);R('')}}><option value="">Not attached</option>{docs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}{f.field_doc&&!docs.some(d=>String(d.id)===String(f.field_doc))&&<option value={f.field_doc}>Wage sheet from the supervisor</option>}</select></L>
     <input hidden ref={filePicker} type="file" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp,.pdf,.docx,.txt" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)attachSupervisor(file)}}/>
     <button type="button" className="soft small" disabled={uploading} onClick={()=>filePicker.current?.click()}>{uploading?'Uploading…':'Upload supervisor sheet'}</button><ErrorText e={uploadError}/></div></>}
    <L label="Coordinator confirmation"><select value={f.pcs} onChange={e=>F({...f,pcs:e.target.value})}><option value="">Not required</option>{(s.people||[]).filter(p=>p.role==='PCS').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L>

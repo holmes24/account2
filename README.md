@@ -119,6 +119,8 @@ WhatsApp media and text attach to the Accounts inbox. The sender reference and p
 | intake.py | Extraction worker, OCR, template readers, ZIP handling and optional local model |
 | comparison.py | Source-row work-count reconciliation |
 | field_wages.py | Structured field-worker daily wage sheet reader |
+| field_links.py, field_routes.py | Private supervisor links: phone sheets, bills, QRs and their web addresses (ui/field.tsx is the phone page) |
+| field_server.py | Separate small server that shows only the supervisor pages to outside phones |
 | wage_approvals.py | Saved wage approval sheets and review status |
 | ui/ | React and TypeScript interface |
 | static/ | Browser bundle, stylesheet and app entry point |

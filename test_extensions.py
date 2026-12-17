@@ -2377,5 +2377,189 @@ class ProcessSheetDec2026(Base):
         self.assertEqual(self.field.get("/api/review/notices").status_code, 400)
 
 
+class SupervisorLinks(Base):
+    """The private phone link: what a supervisor sends arrives in the flow Accounts already use."""
+
+    def make(self, name, **extra):
+        sid = self.ok(self.acct.post("/api/supervisor-expenses/supervisors", json=dict(dict(name=name, pc_name="Link PC", ulb="Sample Nagar Panchayat"), **extra)))["id"]
+        path = self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="create")))["path"]
+        return sid, TestClient(app), path + "/api/"
+
+    @staticmethod
+    def picture(shade, size=(400, 300)):
+        from PIL import Image
+        buf = io.BytesIO(); Image.new("RGB", size, (shade, 120, 90)).save(buf, "PNG")
+        return buf.getvalue()
+
+    def shoot(self, phone, api, fid, shade):
+        return self.ok(phone.post(api + "photos", data=dict(form=fid), files={"file": ("bill.png", self.picture(shade), "image/png")}))["id"]
+
+    @staticmethod
+    def entry(n, date, category, amount, **extra):
+        return dict(dict(id=f"e{n}", date=date, category=category, amount=amount, description="", km="", paid="me", bill="", photos=[]), **extra)
+
+    def fill(self, phone, api, fid, data, send=True):
+        f = self.ok(phone.get(f"{api}forms/{fid}"))
+        version = self.ok(phone.post(f"{api}forms/{fid}", json=dict(version=f["version"], data=data)))["version"]
+        if send:
+            self.ok(phone.post(f"{api}forms/{fid}/send", json=dict(version=version)))
+        return self.ok(phone.get(f"{api}forms/{fid}"))
+
+    def test_link_is_private_and_can_be_changed(self):
+        sid, phone, api = self.make("Link Owner")
+        self.assertEqual(phone.get(api[:-5]).status_code, 200)
+        home = self.ok(phone.get(api + "home"))
+        self.assertEqual((home["name"], home["forms"], len(home["periods"]), len(home["weeks"])), ("Link Owner", [], 3, 3))
+        self.assertTrue(all(a <= b for a, b in home["periods"] + home["weeks"]))
+        self.assertTrue(self.ok(phone.get(api + "ulbs"))["items"] is not None)
+        self.assertEqual(phone.get("/api/supervisor-links").status_code, 401, "The link is not a login")
+        for client in (self.field, self.coord):
+            self.assertGreaterEqual(client.get("/api/supervisor-links").status_code, 400)
+            self.assertGreaterEqual(client.post(f"/api/supervisor-links/{sid}", json=dict(action="renew")).status_code, 400)
+        bad = phone.get("/f/" + "x" * 24 + "/api/home")
+        self.assertEqual((bad.status_code, bad.json()["link"]), (403, "off"))
+        new = self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="renew")))["path"]
+        self.assertEqual(phone.get(api + "home").status_code, 403, "The old link stops")
+        self.ok(phone.get(new + "/api/home"))
+        self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="off")))
+        self.assertEqual(phone.get(new + "/api/home").status_code, 403)
+        row = next(x for x in self.ok(self.acct.get("/api/supervisor-links"))["items"] if x["supervisor"] == sid)
+        self.assertEqual((row["state"], row["path"]), ("Off", ""))
+        self.assertEqual(self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="on")))["path"], new)
+        self.assertEqual(self.acct.post("/api/supervisor-links/address", json=dict(address="javascript:alert(1)")).status_code, 400)
+        self.assertEqual(self.ok(self.acct.post("/api/supervisor-links/address", json=dict(address="https://sheets.example.com/")))["address"], "https://sheets.example.com")
+        self.ok(self.acct.post("/api/supervisor-links/address", json=dict(address="")))
+
+    def test_outside_server_shows_only_the_links(self):
+        import field_server
+        _, _, api = self.make("Outside Sup")
+        out = TestClient(field_server.app)
+        self.ok(out.get(api + "home"))
+        for path in ("/", "/api/session", "/api/supervisor-links", "/static/app.js", "/docs", "/openapi.json", "/api/supervisor-expenses"):
+            self.assertEqual(out.get(path).status_code, 404, path)
+        self.assertEqual(out.get(api + "home").headers["cache-control"], "no-store")
+
+    def test_expense_sheet_from_phone_to_final_sheet(self):
+        sid, phone, api = self.make("Phone Sup")
+        _, other, other_api = self.make("Other Phone")
+        fid = self.ok(phone.post(api + "forms", json=dict(kind="expense", period_start="2026-03-11", period_end="2026-03-20")))["id"]
+        self.assertTrue(self.ok(phone.post(api + "forms", json=dict(kind="expense", period_start="2026-03-11", period_end="2026-03-20")))["existing"])
+        self.assertEqual(phone.post(api + "forms", json=dict(kind="expense", period_start="2026-03-15", period_end="2026-03-25")).status_code, 400, "Overlapping dates")
+        one_, two = self.shoot(phone, api, fid, 10), self.shoot(phone, api, fid, 200)
+        self.assertEqual(other.get(f"{other_api}forms/{fid}").status_code, 400, "Not another supervisor's sheet")
+        self.assertEqual(other.get(f"{other_api}photos/{one_}").status_code, 400)
+        self.assertEqual(phone.get(f"{api}photos/{one_}").headers["content-type"], "image/jpeg")
+        e = self.entry
+        bad = self.fill(phone, api, fid, dict(entries=[e(1, "2026-03-25", "Auto", "50")]), send=False)
+        self.assertEqual(phone.post(f"{api}forms/{fid}/send", json=dict(version=bad["version"])).status_code, 400, "Outside the dates")
+        self.assertEqual(phone.post(f"{api}forms/{fid}", json=dict(version=1, data=dict(entries=[]))).status_code, 400, "Changed on another phone")
+        data = dict(note="Please pay soon", entries=[e(1, "2026-03-12", "Auto", "50", km="7", photos=[one_], bill="photo"), e(2, "2026-03-11", "Lunch", "120.50", bill="none"),
+                                                     e(3, "2026-03-13", "Hotel / Lodge", "900", bill="later"), e(4, "2026-03-13", "Xerox", "30", paid="company", photos=[two])])
+        f = self.fill(phone, api, fid, data)
+        self.assertEqual((f["state"]["key"], f["total"], f["count"], f["can_change"], f["editing"]), ("received", "1100.50", 4, True, False))
+        # Changed before Accounts started: the new one replaces it.
+        self.ok(phone.post(f"{api}forms/{fid}/reopen"))
+        data["entries"][1]["amount"] = "110"
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{fid}"))["state"]["key"], "changing")
+        self.fill(phone, api, fid, data)
+        with connect() as db:
+            states = [tuple(r) for r in db.execute("SELECT id,status FROM fs_upload WHERE supervisor=? ORDER BY id", (sid,))]
+        self.assertEqual([s for _, s in states], ["Replaced", "Open"])
+        uid = states[-1][0]
+        d = self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{uid}"))
+        self.assertEqual((d["counts"]["Only in upload"], d["from_link"], len(d["photos"])), (4, True, 2))
+        # Sent back with a reason, corrected and sent again.
+        back = f"/api/supervisor-submissions/expenses/{uid}/return"
+        self.assertEqual(self.acct.post(back, json=dict(reason="")).status_code, 400)
+        self.assertGreaterEqual(self.field.post(back, json=dict(reason="Not allowed")).status_code, 400)
+        self.ok(self.acct.post(back, json=dict(reason="Hotel bill says 850")))
+        f = self.ok(phone.get(f"{api}forms/{fid}"))
+        self.assertEqual((f["state"]["key"], f["note"]), ("returned", "Hotel bill says 850"))
+        self.ok(phone.post(f"{api}forms/{fid}/reopen"))
+        data["entries"][2]["amount"] = "850"
+        self.fill(phone, api, fid, data)
+        with connect() as db:
+            uid = db.execute("SELECT id FROM fs_upload WHERE supervisor=? AND status='Open'", (sid,)).fetchone()[0]
+        d = self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{uid}"))
+        rid = {r["uploaded"]["category"]: r["id"] for r in d["rows"]}
+        pick = {i: dict(choice="include") for i in rid.values()}
+        pick[rid["Xerox"]] = dict(choice="exclude")
+        self.ok(self.acct.post(f"/api/supervisor-expenses/uploads/{uid}/decide", json=dict(decisions=pick)))
+        self.assertFalse(self.ok(phone.get(f"{api}forms/{fid}"))["can_change"])
+        self.assertEqual(phone.post(f"{api}forms/{fid}/reopen").status_code, 400, "Accounts have started")
+        sheet = self.ok(self.acct.post(f"/api/supervisor-expenses/uploads/{uid}/settle", json={}))["sheet"]
+        s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))
+        self.assertEqual(s["total"], "1010")
+        with connect() as db:
+            bills = {r["digest"]: dict(r) for r in db.execute("SELECT b.*,l.amounts FROM fs_bill b LEFT JOIN fs_expense_line l ON l.id=b.line WHERE b.supervisor=?", (sid,))}
+            mine = {r["id"]: r["digest"] for r in db.execute("SELECT id,digest FROM fs_form_photo WHERE form=?", (fid,))}
+        self.assertEqual((bills[mine[one_]]["status"], json.loads(bills[mine[one_]]["amounts"])), ("Added", {"Auto": "50"}))
+        self.assertEqual(bills[mine[two]]["status"], "Not added")
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{fid}"))["state"]["key"], "checking")
+        # The bill that was to come later.
+        late = self.ok(phone.get(api + "home"))["late"]
+        self.assertEqual([(x["category"], x["amount"]) for x in late], [("Hotel / Lodge", "850")])
+        self.assertEqual(other.post(other_api + "bills", data=dict(line=late[0]["id"]), files={"file": ("h.png", self.picture(77), "image/png")}).status_code, 400)
+        self.ok(phone.post(api + "bills", data=dict(line=late[0]["id"]), files={"file": ("h.png", self.picture(77), "image/png")}))
+        self.assertEqual(self.ok(phone.get(api + "home"))["late"], [])
+        # Excel of the same dates cannot sneak in a second sheet.
+        self.assertEqual(phone.post(api + "paper", data=dict(kind="expense", period_start="2026-03-11", period_end="2026-03-20"),
+                                    files={"file": ("x.xlsx", b"bad", XLSX)}).status_code, 400)
+
+    def test_wage_sheet_from_phone(self):
+        sid, phone, api = self.make("Wage Phone")
+        start = dict(kind="wage", period_start="2026-03-23", period_end="2026-03-28", ulb="Sample Nagar Panchayat")
+        fid = self.ok(phone.post(api + "forms", json=start))["id"]
+        teams = [dict(id="a", names=["Worker K", "Worker L"], days={"2026-03-23": dict(t="30"), "2026-03-24": dict(t="2")}),
+                 dict(id="b", names=["=HYPERLINK(1)"], days={"2026-03-23": dict(t="12")})]
+        f = self.fill(phone, api, fid, dict(split=False, rate="16", teams=teams))
+        self.assertEqual((f["state"]["key"], f["total"], f["count"]), ("received", "44", 2))
+        item = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["id"] == fid)
+        self.assertEqual((item["state"], item["rate"], item["total"]), ("New", "16", "44"))
+        src = self.ok(self.acct.get("/api/wages/field-source", params=dict(doc=item["doc"])))
+        self.assertEqual([(r["identity"], r["persons"], r["total_plates"], r["counts"]["h"]) for r in src["records"]],
+                         [("Worker K & Worker L", "2", "32", None), ("=HYPERLINK(1)", "1", "12", None)])
+        self.assertEqual(src["records"][0]["daily"][0]["h"], "", "Types not given stay blank, not zero")
+        # Sent back, split by type, sent again.
+        self.ok(self.acct.post(f"/api/supervisor-submissions/wages/{fid}/return", json=dict(reason="Give house and street plates")))
+        self.ok(phone.post(f"{api}forms/{fid}/reopen"))
+        teams[0]["days"] = {"2026-03-23": dict(h="20", s="10"), "2026-03-24": dict(h="2")}
+        self.fill(phone, api, fid, dict(split=True, rate="16", teams=teams[:1]))
+        item = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["id"] == fid)
+        rec = self.ok(self.acct.get("/api/wages/field-source", params=dict(doc=item["doc"])))["records"][0]
+        self.assertEqual(rec["counts"], dict(h="22", s="10", l="0", d="0", m="0"))
+        self.assertNotIn("total_plates", rec)
+        # The next week starts with the same teams.
+        copy = self.ok(phone.post(api + "forms", json=dict(start, period_start="2026-03-30", period_end="2026-04-04", copy=True)))["id"]
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{copy}"))["data"]["teams"], [dict(id="a", names=["Worker K", "Worker L"], days={}, note="")])
+        self.ok(phone.post(f"{api}forms/{copy}/delete"))
+        # Accounts use it on a wage sheet: the supervisor can no longer change it.
+        counts = dict(h=22, s=10, l=0, d=0, m=0)
+        self.ok(self.acct.post("/api/wage-comparisons", json=dict(ulb="Sample Nagar Panchayat", period_from="2026-03-23", period_to="2026-03-28", wage_type="Regular wages",
+            accounts_doc=self.doc, field_doc=item["doc"], lines=[dict(label="Worker K", role="Worker", basis="Per plate", field=counts, accounts=counts, rate_source="Card",
+                                                                      payees=[dict(name="Worker A", rate="8", person=self.w1)])])))
+        f = self.ok(phone.get(f"{api}forms/{fid}"))
+        self.assertEqual((f["state"]["key"], f["can_change"]), ("checking", False))
+        self.assertEqual(self.acct.post(f"/api/supervisor-submissions/wages/{fid}/return", json=dict(reason="Too late")).status_code, 400)
+
+    def test_photos_qr_and_paper(self):
+        sid, phone, api = self.make("Snap Sup")
+        send = lambda: phone.post(api + "bills", files={"file": ("b.png", self.picture(33), "image/png")})
+        self.assertFalse(self.ok(send())["duplicate"])
+        self.assertTrue(self.ok(send())["duplicate"])
+        self.assertEqual(phone.post(api + "bills", files={"file": ("b.png", b"<script>", "image/png")}).status_code, 400)
+        qr = dict(date="2026-03-12", amount="250", note="Xerox shop", key="a" * 20)
+        self.ok(phone.post(api + "qr", data=qr, files={"file": ("q.png", self.picture(44), "image/png")}))
+        rows = [x for x in self.ok(self.acct.get("/api/qr-inbox"))["items"] if x["supervisor"] == sid]
+        self.assertEqual(rows[0]["note"], "Supervisor asks for ₹250 · Xerox shop")
+        paper = dict(kind="wage", period_start="2026-03-23", period_end="2026-03-28", ulb="Sample Nagar Panchayat")
+        self.ok(phone.post(api + "paper", data=paper, files={"file": ("sheet.png", self.picture(55), "image/png")}))
+        item = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["name"] == "Snap Sup")
+        self.assertEqual((item["source"], item["state"]), ("photo", "New"))
+        self.ok(self.acct.post(f"/api/supervisor-submissions/wages/{item['id']}/return", json=dict(not_needed=True)))
+        self.ok(phone.post(api + "paper", data=dict(paper, kind="expense"), files={"file": ("exp.png", self.picture(66), "image/png")}))
+        self.assertEqual(len([f for f in self.ok(phone.get(api + "home"))["forms"]]), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

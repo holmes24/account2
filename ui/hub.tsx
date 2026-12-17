@@ -97,6 +97,7 @@ export function NextSteps({go,role,claimsToReview=0}:any){
  const waitSign=wc.filter((c:any)=>c.status===(c.pcs?'Coordinator confirmed':'Submitted')).length+fs.filter((x:any)=>x.state==='Waiting for approval').length;
  if(accounts){
   if(docsToCheck)tasks.push({who:'Accounts',text:`Check ${n(docsToCheck,'uploaded file','uploaded files')}`,where:['Document inbox'],button:'Open uploaded files'});
+  if(Number(exceptions?.wages))tasks.push({who:'Accounts',text:`Check ${n(Number(exceptions.wages),'new wage sheet','new wage sheets')} from supervisors`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
   if(fsDraft)tasks.push({who:'Accounts',text:`Finish ${n(fsDraft,'supervisor expense sheet','supervisor expense sheets')} and press “Send for checking”`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
   if(wcDraft)tasks.push({who:'Accounts',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')} and send ${wcDraft===1?'it':'them'}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
   if(fsToPay)tasks.push({who:'Accounts',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, then mark paid`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});

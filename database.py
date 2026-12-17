@@ -129,6 +129,8 @@ def init():
         review_migrate(db)
         from wage_registers import migrate as registers_migrate
         registers_migrate(db)
+        from field_links import migrate as links_migrate
+        links_migrate(db)
         db.execute("PRAGMA user_version=8")
         db.execute("UPDATE document SET status='Queued' WHERE status='Reading'")
     (DATA/"files").mkdir(exist_ok=True)

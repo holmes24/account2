@@ -162,7 +162,7 @@ def dashboard(db, u, start="", end="", ulb=""):
     register = payment_register(db, u, start, end, ulb)
     unallocated = [p for p in register if p["status"] in {"Unallocated", "Partially allocated"} and p["type"] != "Advance issued"]
     advances = advance_register(db, u, "", "", ulb)
-    docs_pending = db.execute("SELECT count(*) FROM document d LEFT JOIN document_meta m ON m.document=d.id WHERE d.channel NOT LIKE 'Generated%' AND (m.status IS NULL OR m.status!='Verified')").fetchone()[0]
+    docs_pending = db.execute("SELECT count(*) FROM document d LEFT JOIN document_meta m ON m.document=d.id WHERE d.channel NOT LIKE 'Generated%' AND d.channel!='Supervisor link' AND (m.status IS NULL OR m.status!='Verified')").fetchone()[0]
     unverified = [c for c in claims if c["kind"] == "Expenses" and c["stage"] in {"Submitted", "On hold"}]
     comparisons = [c for c in rows(db, "SELECT * FROM wage_comparison") if (not ulb or c["ulb"] == ulb) and _in(c["period_to"], start, None) and _in(c["period_from"], None, end)]
     rosters = rows(db, "SELECT * FROM fooding_roster WHERE status IN ('Pending coordinator review','Coordinator confirmed')")

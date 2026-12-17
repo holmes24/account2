@@ -1451,7 +1451,7 @@ def _final_item(x):
     return dict(origin=origin, date=x["date"], category=x["category"], amount=value,
                 description=(x["recorded"] or {}).get("description") or (x["uploaded"] or {}).get("description") or "",
                 payment_mode=(x["recorded"] or {}).get("payment_mode") or (x["uploaded"] or {}).get("payment_mode") or "", note=note,
-                details=(x["recorded"] or {}).get("details") or {})
+                details=(x["recorded"] or x["uploaded"]).get("details") or {})
 
 
 def _sum_by_category(items):
@@ -1461,14 +1461,23 @@ def _sum_by_category(items):
     return {k: fmt(v) for k, v in t.items()}, fmt(sum(t.values(), Decimal(0)))
 
 
-def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
+def untouched(rows_):
+    """No accountant decision yet: only the choices the comparison filled in by itself."""
+    return all(not r["decision"] or (r["decision"] == {"choice": "keep"} and r["kind"] == "Match")
+               or (r["decision"] == {"choice": "exclude"} and (r["kind"] == "Outside period" or (r["recorded"] or {}).get("protected")))
+               for r in rows_)
+
+
+def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw, items=None, replace=False):
+    """items: rows already read (a sheet filled on the supervisor's phone). replace: a supervisor may send the sheet
+    again until Accounts decide something on it."""
     supervisor = submission_owner(db, u, supervisor)
     import hashlib
     from database import DATA
     sup = _supervisor(db, int(supervisor))
     period = _period(dict(period_start=period_start, period_end=period_end))
     require(raw, "The file is empty.")
-    items = parse_sheet(raw)
+    items = parse_sheet(raw) if items is None else items
     digest = hashlib.sha256(raw).hexdigest()
     (DATA / "files").mkdir(parents=True, exist_ok=True)
     path = DATA / "files" / digest
@@ -1477,8 +1486,12 @@ def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
     found = _find_sheet(db, sup["id"], *period)
     if u["role"] == "FS":
         require(all(period[0] <= x["date"] <= period[1] for x in items), "Check the sheet dates against the selected period.")
-        require(not db.execute("SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
-                               (supervisor, *period)).fetchone(), "Already submitted. Contact Accounts for a correction.")
+        earlier = rows(db, "SELECT id,status,rows FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
+                       (supervisor, *period))
+        require(not earlier or (replace and all(e["status"] == "Open" and untouched(json.loads(e["rows"])) for e in earlier)),
+                "Already submitted. Contact Accounts for a correction.")
+        for e in earlier:
+            db.execute("UPDATE fs_upload SET status='Replaced' WHERE id=?", (e["id"],))
     sheet_id = found["id"] if found else None
     if sheet_id:
         unlocked(_sheet_row(db, sheet_id))
@@ -1521,6 +1534,10 @@ def upload_detail(db, u, uid):
         external = lambda items: {(r["line"], r["category"]): r for r in items if r.get("source")}
         current = _period_records(db, x["supervisor"], (x["period_start"], x["period_end"]), x["sheet"])
         x["stale"] = external(rec) != external(current)
+    photos = sorted({p for r in x["items"] for p in r.get("photos") or []})
+    x["photos"] = {r["id"]: r for r in rows(db, "SELECT id,name,status,sheet FROM fs_bill WHERE id IN (%s)" % ",".join("?" * len(photos)), photos)}
+    sent = db.execute("SELECT id,note FROM fs_form WHERE upload=?", (uid,)).fetchone()
+    x["from_link"], x["returned_note"] = bool(sent), sent["note"] if sent else ""
     x["categories"] = CATEGORIES
     x["ulb"] = (_sheet_row(db,x["sheet"]) if x["sheet"] else _supervisor(db,x["supervisor"]))["ulb"]
     registered = {}
@@ -1651,6 +1668,7 @@ def settle(db, u, uid, p):
         sheet_id = add_bill(db, u, dict(supervisor=x["supervisor"], period_start=x["period_start"], period_end=x["period_end"],
                                          bill=f"Upload #{uid}", overlap="separate", lines=lines))["id"]
     s = _sheet_row(db, sheet_id)
+    _file_photos(db, u, x, groups, sheet_id)
     summary = dict(upload=uid, file=x["file_name"], counts=x["counts"],
                    settled=[dict(kind=r["kind"], date=r["date"], category=r["category"], recorded=(r["recorded"] or {}).get("amount"),
                                  uploaded=(r["uploaded"] or {}).get("amount"), decision=r["decision"]) for r in x["rows"] if r["kind"] != "Match"],
@@ -1660,6 +1678,24 @@ def settle(db, u, uid, p):
                (json.dumps(dict(lines=lines, totals=x["final_totals"], total=x["final_total"])), u["id"], now(), sheet_id, uid))
     db.execute("UPDATE fs_upload SET status='Replaced' WHERE sheet=? AND status='Open' AND id<?", (sheet_id, uid))
     return dict(sheet=sheet_id, total=x["final_total"])
+
+
+def _file_photos(db, u, x, groups, sheet_id):
+    """Bill photos sent with the supervisor's sheet go onto the saved lines; photos of left-out rows are marked so."""
+    known = {g["id"] for g in groups.values() if g["id"]}
+    new = [r[0] for r in db.execute("SELECT id FROM fs_expense_line WHERE sheet=? ORDER BY id", (sheet_id,)) if r[0] not in known]
+    line_of = {origin: g["id"] for origin, g in groups.items() if g["id"]}
+    # New lines were saved in date order, the same order as the groups without a line of their own.
+    line_of.update(zip([o for o, g in sorted(groups.items(), key=lambda p: p[1]["date"]) if not g["id"]], new))
+    for r in x["rows"]:
+        final = _final_item(r)
+        for bid in (r["uploaded"] or {}).get("photos") or []:
+            if final:
+                db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
+                           (sheet_id, line_of[final["origin"]], "Sent with the supervisor's expense sheet", u["id"], now(), bid))
+            else:
+                db.execute("UPDATE fs_bill SET status='Not added',note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
+                           ("Left out when the supervisor's sheet was compared", u["id"], now(), bid))
 
 
 def upload_file(db, u, uid):
