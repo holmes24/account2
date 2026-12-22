@@ -289,7 +289,12 @@ def _auto_receipt(db, u, sup, bid, text, g):
     return dict(sheet=out["id"],date=when,category=category,amount=amount,start=start,end=end)
 
 
-def upload(db, u, supervisor, name, raw, auto=False, draft=0):
+def read_text(raw, ext):
+    """The print on a bill. Slow, so a caller can do it before opening a transaction and pass it to upload()."""
+    return _ocr(raw, ext)
+
+
+def upload(db, u, supervisor, name, raw, auto=False, draft=0, text=None):
     supervisor = se.submission_owner(db,u,supervisor)
     sup = se._supervisor(db, int(supervisor))
     name = Path(str(name or "bill.jpg").replace("\\", "/")).name[:200]
@@ -308,6 +313,8 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
                      + (f", line {se._ddmm(same['line_date'])} {same['line_desc'] or ''}".rstrip() if same["line_date"] else ""))
         elif same["status"] == "Not added":
             where = "already uploaded and marked not added (use Show all to put it back)"
+        elif same["status"] == "With sheet":
+            where = "already here with the supervisor's expense sheet"
         else:
             where = "already uploaded and waiting below to be checked"
         return dict(id=same["id"], duplicate=True, where=f"“{name}” is {where}.")
@@ -319,7 +326,7 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
     target = DATA / "files" / digest
     if not target.exists():
         tmp = target.with_suffix(".tmp"); tmp.write_bytes(raw); tmp.replace(target)
-    text = _ocr(raw, ext).replace("\r\n", "\n")
+    text = (_ocr(raw, ext) if text is None else text).replace("\r\n", "\n")
     g = _receipt_guess(text, digest if ext != ".pdf" else None)
     if retry:
         bid = same["id"]
@@ -351,7 +358,7 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
 def _row(r):
     x = dict(r)
     x["guess"] = json.loads(x.get("guess") or "{}")
-    if x["status"] == "To check" and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
+    if x["status"] == "To check" and not x["guess"].get("whole_sheet") and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
         reread = _receipt_guess(x["text"], x.get("digest"), x["uploaded_at"])
         x["guess"]["amount"] = reread["amount"]
         if reread.get("review_amount"):
@@ -373,6 +380,8 @@ def listing(db, u, supervisor=0, status=""):
         sql += " AND b.supervisor=?"; args.append(int(supervisor))
     if status:
         sql += " AND b.status=?"; args.append(status)
+    else:
+        sql += " AND b.status!='With sheet'"  # Waiting with the supervisor's expense sheet, shown on its comparison.
     return [_row(r) for r in rows(db, sql + " ORDER BY b.status='To check' DESC, b.id DESC LIMIT 500", tuple(args))]
 
 

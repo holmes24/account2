@@ -108,3 +108,54 @@
  .shell .titleRow h1{overflow-wrap:anywhere}
  .dt-toolbar>*{min-width:0;max-width:100%}
 }
+
+/* Shared home views and compact phone navigation */
+.quickNav{display:none}
+.overviewSwitch{display:inline-flex;gap:3px;border-radius:12px;padding:4px;background:#e3eaf1;margin-bottom:16px;max-width:100%}
+.overviewSwitch button{background:none;color:#42586b;min-height:39px;padding:8px 15px;border-radius:9px;font-weight:650;border:0}
+.overviewSwitch button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #16324a25;color:#075e58}
+.management{padding:clamp(14px,2vw,26px);color:#163248}
+.management h2,.compareTools,.compareLegend{display:flex;gap:9px;align-items:center}
+.management p{font-size:14px;color:#52667a;max-width:78ch;line-height:1.55}
+.compareTools{flex-wrap:wrap;align-items:end;margin:18px 0}
+.compareTools label{display:grid;gap:6px;font-weight:600;font-size:13px;min-width:0}
+.compareTools input,.compareTools select{background:white;min-height:42px;border-radius:9px;border:1px solid #bacad4;color:#15324a;padding:8px 10px;max-width:100%;min-width:0}
+.compareStats,.compareGroups{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.compareStats>div{border-radius:14px;padding:18px;background:#edf3f8;display:grid;gap:7px;overflow-wrap:anywhere}
+.compareStats>div:nth-child(2){background:#114e50;color:white}
+.compareStats strong{font-size:clamp(21px,2vw,30px);letter-spacing:-.03em}
+.compareStats span,.compareStats small,.compareLegend,.compareLabels{font-size:13px;color:inherit}
+.compareLegend{margin-right:12px;align-self:center}
+.compareLegend:before{content:'';width:10px;height:10px;border-radius:3px;background:#98aec3}
+.compareLegend.now:before,.compareBars i+i{background:#08786d}
+.compareGroups{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.compareGroup{border:1px solid var(--line);padding:16px;border-radius:14px}
+.compareGroup h3{margin:0 0 18px}
+.compareValues,.compareLabels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.compareLabels{color:#536a80}
+.compareLine{border-top:1px solid var(--line);padding:13px 0;margin-top:9px;font-size:14px;overflow-wrap:anywhere}
+.compareBars i{display:block;height:6px;border-radius:6px;background:#98aec3}
+.compareBars i+i{margin-top:4px}
+.compareBars{margin:9px 0}
+@media(max-width:1050px){.compareGroups,.compareStats{grid-template-columns:1fr}}
+@media screen and (max-width:760px){
+ .shell>main:has(.quickNav){padding-bottom:calc(85px + env(safe-area-inset-bottom))}
+ .shell .quickNav{position:fixed;inset:auto 0 0 0;display:grid;grid-template-columns:repeat(5,1fr);padding:6px 5px calc(6px + env(safe-area-inset-bottom));background:white;box-shadow:0 -4px 25px #11253b14;border-top:1px solid #dce5ee;z-index:9}
+ .quickNav button{display:grid;justify-items:center;align-content:center;gap:4px;border-radius:10px;background:none;color:#476078;font:600 11px/1.3 system-ui;min-height:52px;padding:3px;border:0}
+ .quickNav button[aria-current]{color:#075e58;background:#dcf6f0}
+ .shell:has(.veil,.scrim,dialog[open],input:focus,textarea:focus) .quickNav{display:none}
+ .compareTools label{width:100%}
+ .compareValues,.compareLabels{font-size:12px}
+ .overviewSwitch button{padding:7px 10px;min-height:44px;font-size:13px}
+}
+.financeOverview .wb-head form{flex-wrap:wrap;max-width:100%}
+.financeOverview .wb-head form label{flex:1;min-width:120px}
+.financeOverview .wb-head form input{max-width:100%;min-width:0}
+.financeOverview .wb-head button,.management .compareTools button{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+@media screen and (max-width:600px){
+ .management form.compareTools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}
+ .management form.compareTools button{min-height:42px}
+ .management form.compareTools button[type=button]{grid-column:1/-1}
+ .compareStats{gap:8px}
+ .compareStats>div{padding:14px}
+}

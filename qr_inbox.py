@@ -111,7 +111,7 @@ def listing(db,u,start='',end='',search='',status='',page=0,supervisor=0,ulb='',
         conditions.append("lower(s.name||' '||s.code||' '||q.ulb||' '||coalesce(p.name,'')||' '||q.category||' '||q.merchant||' '||q.vpa||' '||q.bank||' '||coalesce(q.reference,'')||' '||q.id) LIKE ?")
         args.append('%'+clean(search,100).lower()+'%')
     sql = f"""WITH inbox AS (SELECT q.id,q.supervisor,q.ulb,q.category,q.expense_date,q.created,q.merchant,q.vpa,q.bank,
-        q.suggested,q.paid,q.reference,s.name,s.code,p.name pc,{AVAILABLE} available
+        q.suggested,q.note,q.paid,q.reference,s.name,s.code,p.name pc,{AVAILABLE} available
         FROM fs_qr_upload q JOIN fs_supervisor s ON s.id=q.supervisor LEFT JOIN fs_pc p ON p.id=s.pc
         WHERE {' AND '.join(conditions)}) """
     counts = one(db,sql+"""SELECT count(*) total,count(paid) paid,count(*)-count(paid) pending,

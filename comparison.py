@@ -66,6 +66,7 @@ def compare(db,u,p):
             field_records=read_field_sheet((DATA/"files"/field_doc["digest"]).read_bytes(),Path(field_doc["name"]).suffix.lower())["records"]
             record=next((r for r in field_records if str(r["key"])==str(field_input.get("record_key"))),None)
             require(record,"Choose a worker/group row from the field workbook again.")
+            require("total_plates" not in record,"This sheet gives only total plates. Make a wage sheet on the Wages page and split them by type there.")
             label=clean(record.get("identity") or field_input.get("identity"))
             field_ulb=clean(record.get("ulb") or field_input.get("ulb"))
             field_period=clean(record.get("period") or field_input.get("period"))

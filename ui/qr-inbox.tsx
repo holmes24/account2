@@ -128,7 +128,7 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
     return <tr key={r.id}>
      <td>{field?'#'+r.id:<button className="textbtn" onClick={()=>{E('');view(r)}}>View QR #{r.id}</button>}<small>{ddmmyyyy(r.expense_date)}</small><small>Received {new Date(r.created).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</small></td>
      {!field&&<td>{r.name} · {r.code}<small>{[r.ulb,r.pc].filter(Boolean).join(' · ')}</small></td>}
-     <td>{r.links?.length?[...new Set(r.links.map(l=>l.category))].join(', '):r.paid?(r.available?'Awaiting match':'Linked'):'Pending'}<small>{[r.merchant,r.vpa,r.bank].filter(Boolean).join(' · ')||'Verify image'} {r.suggested?' · QR printed amount '+inr(r.suggested):''}</small></td>
+     <td>{r.links?.length?[...new Set(r.links.map(l=>l.category))].join(', '):r.paid?(r.available?'Awaiting match':'Linked'):'Pending'}<small>{[r.merchant,r.vpa,r.bank].filter(Boolean).join(' · ')||'Verify image'} {r.suggested?' · QR printed amount '+inr(r.suggested):''}</small>{r.note&&<small><b>{r.note}</b></small>}</td>
      <td>{pending?<div className="row gap"><input type="checkbox" aria-label={'Select QR '+r.id} checked={!!entry.selected} onChange={e=>edit(r.id,{selected:e.target.checked})}/>
       <input className="qr-paid" disabled={busy} aria-label={'Paid for QR '+r.id} inputMode="decimal" value={entry.amount||''} placeholder="Amount" onChange={e=>edit(r.id,{amount:e.target.value,selected:!!e.target.value})}
        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const all=Array.from(e.currentTarget.closest('table')!.querySelectorAll<HTMLInputElement>('.qr-paid'));all[all.indexOf(e.currentTarget)+1]?.focus()}}}/></div>:r.paid?rs(r.paid):'—'}</td>
@@ -141,6 +141,7 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
    <div className="pad">
     <img className="qri-image" src={'/api/qr-inbox/'+preview.id+'/image'} alt={'Merchant QR for '+preview.name}/>
     {preview.paid?<p>Confirmed {rs(preview.paid)}</p>:<>
+     {preview.note&&<p><b>{preview.note}</b></p>}
      <p>{preview.suggested?'QR shows '+inr(preview.suggested)+'. ':''}Check the merchant in your payment app. Confirm here only after the transfer succeeds.</p>
      {canWrite&&<div className="qri-upload">
       <label>Actual paid (₹)<input inputMode="decimal" value={entries[preview.id]?.amount||''} onChange={e=>edit(preview.id,{amount:e.target.value,selected:!!e.target.value})}/></label>

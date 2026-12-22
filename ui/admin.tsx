@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Download,FileText} from 'lucide-react';
-import {api,Modal} from './lib';
+import {api,Modal,sum} from './lib';
 import {PolicyEditor,BLANK,describePolicy} from './policy-editor';
 import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,stamp} from './workbench';
 import {AUDIT_TYPES,ENTITY,recordLabel,plainDetail} from './plain';
@@ -62,22 +62,53 @@ export function AuditLog(){
 }
 
 // ---------------- Report centre ----------------
-const reportNames:any={'ulb-wage-summary':'ULB-wise wage summary','employee-wage-report':'Employee-wise wage report','field-vs-scanify':'Field versus Scanify comparison','fe-work-summary':'FE work summary','fe-wage-register':'FE wage register','expense-register':'Expense register','category-expense-summary':'Category-wise expense summary','deduction-report':'Deduction report','fooding-roster-report':'Weekly fooding roster','advance-register':'Advance request and issue register','outstanding-advances':'Outstanding advances (other claims)','supervisor-advances-by-pc':'Supervisor advances by PC','supervisor-advances':'Supervisor advances still to adjust','payment-register':'Actual payment register','allocation-report':'Payment allocation report','outstanding-payables':'Outstanding payable report','audit-exceptions':'Audit and exception report'};
-const groups:any={Wages:['ulb-wage-summary','employee-wage-report','field-vs-scanify','fe-work-summary','fe-wage-register'],Expenses:['expense-register','category-expense-summary','deduction-report'],Fooding:['fooding-roster-report'],Advances:['supervisor-advances-by-pc','supervisor-advances','advance-register','outstanding-advances'],Payments:['payment-register','allocation-report','outstanding-payables'],Audit:['audit-exceptions']};
+const reportNames:any={'payment-comparison':'Payment comparison','advance-reconciliation':'Advance reconciliation','open-balances':'Open balances','payment-checks':'Payment checks','recorded-payments':'Recorded payments by source','ulb-wage-summary':'ULB-wise wage summary','employee-wage-report':'Employee-wise wage report','field-vs-scanify':'Field versus Scanify comparison','fe-work-summary':'FE work summary','fe-wage-register':'FE wage register','expense-register':'Expense register','category-expense-summary':'Category-wise expense summary','deduction-report':'Deduction report','fooding-roster-report':'Weekly fooding roster','advance-register':'Advance request and issue register','outstanding-advances':'Outstanding advances (other claims)','supervisor-advances-by-pc':'Supervisor advances by PC','supervisor-advances':'Supervisor advances still to adjust','payment-register':'Actual payment register','allocation-report':'Payment allocation report','outstanding-payables':'Outstanding payable report','audit-exceptions':'Audit and exception report'};
+const groups:any={Wages:['ulb-wage-summary','employee-wage-report','field-vs-scanify','fe-work-summary','fe-wage-register'],Expenses:['expense-register','category-expense-summary','deduction-report'],Fooding:['fooding-roster-report'],Advances:['advance-reconciliation','supervisor-advances-by-pc','supervisor-advances','advance-register','outstanding-advances'],Payments:['payment-comparison','open-balances','payment-checks','recorded-payments','payment-register','allocation-report','outstanding-payables'],Audit:['audit-exceptions']};
 export function ReportCenter({s}:any){
  const [name,N]=useState('ulb-wage-summary'),[f,F]=useState({ulb:'',person:'',pcs:'',start:'',end:'',status:''});
- const qs=new URLSearchParams(f).toString();const [data,err]=useLoad<any>(`reports/${name}?format=json&${qs}`,[name,qs]);
+ const expenses=['expense-register','deduction-report','category-expense-summary'];
+ const claims=[...expenses,'fooding-roster-report'];
+ const supports={
+  ulb:!['audit-exceptions','payment-checks'].includes(name),
+  person:[...claims,'employee-wage-report','fe-wage-register','advance-register','outstanding-advances','payment-register','allocation-report','outstanding-payables'].includes(name),
+  pcs:claims.includes(name),
+  status:[...claims,'ulb-wage-summary','employee-wage-report','fe-wage-register'].includes(name),
+  dates:!['outstanding-payables','payment-checks'].includes(name)
+ };
+ const qs=new URLSearchParams(Object.entries(f).filter(([k,v])=>v&&supports[k==='start'||k==='end'?'dates':k])).toString();
  const ulbs=[...new Set([...(s.people||[]).map(p=>p.ulb),...(s.claims||[]).map(c=>c.ulb)].filter(Boolean))];
  return <div className="wb-grid"><Section title="Report centre" sub="Reports reflect saved data and recorded approval and payment status. An exported document is never marked paid unless a payment is recorded.">
-  <div className="reportnav">{Object.entries(groups).map(([g,xs]:any)=><div key={g}><small>{g}</small>{xs.map(x=><button key={x} className={name===x?'active':''} onClick={()=>N(x)}>{reportNames[x]}</button>)}</div>)}</div>
-  <div className="fields six"><L label="ULB"><input list="admin-ulbs" placeholder="Type or select a ULB" value={f.ulb} onChange={e=>F({...f,ulb:e.target.value})}/><datalist id="admin-ulbs">{ulbs.map((name:string)=><option key={name} value={name}/>)}</datalist><select value={f.ulb} onChange={e=>F({...f,ulb:e.target.value})}><option value="">All</option>{ulbs.map(x=><option key={x}>{x}</option>)}</select></L>
-  <L label="Employee"><select value={f.person} onChange={e=>F({...f,person:e.target.value})}><option value="">All</option>{(s.people||[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L>
-  <L label="Coordinator"><select value={f.pcs} onChange={e=>F({...f,pcs:e.target.value})}><option value="">All</option>{(s.people||[]).filter(p=>p.role==='PCS').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L>
-  <L label="From"><input type="date" value={f.start} onChange={e=>F({...f,start:e.target.value})}/></L><L label="To"><input type="date" value={f.end} onChange={e=>F({...f,end:e.target.value})}/></L>
-  <L label="Status"><input value={f.status} onChange={e=>F({...f,status:e.target.value})} placeholder="e.g. Approved"/></L></div>
+  <div className="reportnav">{Object.entries(groups).map(([g,xs]:any)=><div key={g}><small>{g}</small>{xs.map(x=><button key={x} className={name===x?'active':''} onClick={()=>{N(x);F({...f,person:'',pcs:'',status:''})}}>{reportNames[x]}</button>)}</div>)}</div>
+  <div className="fields six">
+  {supports.ulb&&<L label="ULB"><input list="admin-ulbs" placeholder="Type or select a ULB" value={f.ulb} onChange={e=>F({...f,ulb:e.target.value})}/><datalist id="admin-ulbs">{ulbs.map((name:string)=><option key={name} value={name}/>)}</datalist></L>}
+  {supports.person&&<><L label="Employee"><select value={f.person} onChange={e=>F({...f,person:e.target.value})}><option value="">All</option>{(s.people||[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L></>}
+  {supports.pcs&&<><L label="Coordinator"><select value={f.pcs} onChange={e=>F({...f,pcs:e.target.value})}><option value="">All</option>{(s.people||[]).filter(p=>p.role==='PCS').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L></>}
+  {supports.dates&&<><L label="From"><input type="date" value={f.start} onChange={e=>F({...f,start:e.target.value})}/></L><L label="To"><input type="date" value={f.end} onChange={e=>F({...f,end:e.target.value})}/></L></>}
+  {supports.status&&<><L label="Status"><input value={f.status} onChange={e=>F({...f,status:e.target.value})} placeholder="e.g. Approved"/></L></>}
+  </div>
+  <button className="soft small" onClick={()=>F({ulb:'',person:'',pcs:'',start:'',end:'',status:''})}>Clear filters</button>
+  {expenses.includes(name)&&<p className="muted">Dates apply to expense lines. Status applies to {name==='deduction-report'?'deductions':'claims'}.</p>}
+  {name==='advance-reconciliation'&&<p className="muted">Filter by issue date. Outstanding includes pending adjustments on unapproved sheets. Only unassigned amounts are available to adjust. Returns and approved settlements reduce the balance. Check the QR register before returning an advance.</p>}
+  {name==='payment-comparison'&&<p className="muted">Compare recorded payments with the immediately preceding period of equal length. Defaults to the past 30 days.</p>}
+  {name==='open-balances'&&<p className="muted">Current amounts on approved claims, supervisor sheets, direct wages and back-dated plates. Dates select overlapping work periods or the date plates were added. Applied includes payments and claim allocations. Review advances separately.</p>}
+  {name==='payment-checks'&&<p className="muted">All dates and ULBs. Compare references across the payment register, direct wages, supervisor expenses, back-dated plates and merchant QRs. QR dates are expense dates. Verify the transfer before correcting a record. Shared references can be legitimate.</p>}
+  {name==='recorded-payments'&&<p className="muted">By payment date across the payment register, wages, back-dated plates and supervisor expense sheets. Excludes reversals and employee-paid evidence.</p>}
  </Section>
- <Section title={data?.title||reportNames[name]} actions={<><a className="soft small" href={`/api/reports/${name}?format=xlsx&${qs}`}><Download size={14}/>Excel</a><a className="soft small" href={`/api/reports/${name}?format=pdf&${qs}`}><FileText size={14}/>PDF</a></>}>
-  <ErrorText e={err}/>{data&&<DataTable rows={data.rows.map((r,i)=>Object.fromEntries([['id',i],...r.map((v,j)=>[String(j),v])]))} cols={data.headers.map((h,j)=>({key:String(j),label:h,render:(r:any)=>{const v=r[String(j)];if(/date|from|to|issued|due|time/i.test(h)&&/^\d{4}-\d{2}-\d{2}/.test(String(v??'')))return stamp(v);if(/wage|amount|claimed|approved|deduct|payable|outstanding|allocated|paid|balance|hold|rate|total|₹/i.test(h)&&!/plate|count|workers|status|by$/i.test(h)&&v!==null&&v!==''&&!isNaN(Number(v)))return inr(v);return v??'—'}}))}/>}</Section></div>
+ <ReportResults key={name+'?'+qs} name={name} qs={qs}/></div>
+}
+
+function ReportResults({name,qs}:{name:string,qs:string}){
+ const [data,err]=useLoad<any>(`reports/${name}?format=json&${qs}`,[name,qs]);
+ if(err)return <ErrorText e={err}/>;
+ if(!data)return <p role="status">Loading report…</p>;
+ const columnTotal=(i:number)=>inr(sum(data.rows.map(r=>r[i])));
+ const summary=name==='advance-reconciliation'?columnTotal(12)+' outstanding · '+columnTotal(9)+' pending approval':
+  name==='payment-comparison'?columnTotal(6)+' current · '+columnTotal(5)+' previous':
+  name==='recorded-payments'?columnTotal(7)+' recorded':
+  name==='open-balances'?columnTotal(8)+' payable · '+columnTotal(9)+' to recover':'';
+
+ return  <Section title={data.title} sub={data.rows.length+" rows"+(summary?" · "+summary:"")+" · Exports include all filtered rows, regardless of table search."} actions={<><a className="soft small" href={`/api/reports/${name}?format=xlsx&${qs}`}><Download size={14}/>Excel</a><a className="soft small" href={`/api/reports/${name}?format=pdf&${qs}`}><FileText size={14}/>PDF</a></>}>
+  <DataTable rows={data.rows.map((r,i)=>Object.fromEntries([['id',i],...r.map((v,j)=>[String(j),v])]))} cols={data.headers.map((h,j)=>({key:String(j),label:h,render:(r:any)=>{const v=r[String(j)];if(/date|from|to|issued|due|time/i.test(h)&&/^\d{4}-\d{2}-\d{2}/.test(String(v??'')))return stamp(v);if(/wage|amount|claimed|approved|deduct|payable|applied|recovery|outstanding|^settled$|^change$|^pending$|^unassigned$|^returned$|allocated|paid|balance|hold|rate|total|₹/i.test(h)&&!/plate|count|workers|status|by$/i.test(h)&&v!==null&&v!==''&&!isNaN(Number(v)))return inr(v);return v??'—'}}))}/></Section>
 }
 
 // ---------------- Registers ----------------
@@ -102,23 +133,39 @@ export function Reconciliation(){
 // ---------------- Dashboard metrics ----------------
 // Tiles someone has to act on: shown in amber when they are not zero.
 const URGENT=['documents','pending_pcs','pending_sign','approved_payable'];
-export function DashboardMetrics({go,range}:any){
- const [ulb,U]=useState('');const [d,err]=useLoad<any>(`dashboard?start=${range.from||''}&end=${range.to||''}&ulb=${encodeURIComponent(ulb)}`,[range.from,range.to,ulb]);
- if(err)return <ErrorText e={err}/>;if(!d)return <p className="muted">Loading metrics…</p>;
+export function DashboardMetrics({go,range,next,version}:any){
+ const [ulb,U]=useState('');
+ const path='dashboard?'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
+ const [result,err,reload]=useLoad<any>(path,[version]);
+ const [search,S]=useState('');
+ const header=<header className="wb-head"><h2>Financial overview</h2>
+  <form className="row" onSubmit={e=>{e.preventDefault();U(search.trim())}}>
+   <label>ULB <input placeholder="Exact ULB name" value={search} onChange={e=>S(e.target.value)}/></label>
+   <button className="soft small">Apply</button>
+   {ulb&&<button type="button" className="soft small" onClick={()=>{S('');U('')}}>Clear {ulb}</button>}
+  </form></header>;
+ const d=result;
+ if(err||!d)return <>{next(null)}<section className="panel wb-section financeOverview">{header}
+  {err?<><ErrorText e={err}/><Reload load={reload}/></>:<p role="status">Loading metrics…</p>}</section></>;
  const target:any={documents:'Document inbox',unverified_expenses:'Expenses',pending_wage:'Wages',pending_pcs:'Approvals',pending_sign:'Approvals',approved_payable:'Payments',paid:'Payments',advances:'Advances',overdue:'Advances',unallocated:'Reconciliation',sync_failures:'Integrations'};
- const hint:any={documents:'Files to check in the Document inbox',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Wages, supervisor expenses and claim payments marked paid',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
+ const hint:any={documents:'Files to check in the Document inbox',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
  const exTarget=(l:string)=>String(l||'').startsWith('wage_comparison')?'Wages':String(l||'').startsWith('payment')?'Advances':'Approvals';
  const balances=d.metrics.filter(m=>m.kind==='money');
  const queue=d.metrics.filter(m=>m.kind!=='money');
- return <section className="panel wb-section financeOverview"><header className="wb-head"><h2>Financial overview</h2><label>ULB <input placeholder="Exact ULB name" value={ulb} onChange={e=>U(e.target.value)}/></label></header>
- <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])}><span>{m.label}</span><strong>{inr(m.value)}</strong><small>{hint[m.key]}</small></button>)}</div>
+ return <>{next(d)}<section className="panel wb-section financeOverview">{header}
+ <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])}><span>{m.key==='advances'?'Outstanding claim advances':m.label}</span><strong>{inr(m.value)}</strong><small>{hint[m.key]}</small></button>)}</div>
+ <div className="row gap">
+  <a className="soft small" href={'/api/reports/open-balances?format=xlsx&'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb})}><Download size={14}/>Download open balances</a>
+  {Number(d.recovery_due)>0&&<strong>{inr(d.recovery_due)} to recover separately</strong>}
+ </div>
  <div className="paymentInsights">
- <section><h3>Recorded payments by source</h3>{d.payment_sources?.length?d.payment_sources.map(p=><div className="sourceAmount" key={p.label}><span>{p.label}</span><b>{inr(p.amount)}</b></div>):<p className="muted">No recorded payments in this selection.</p>}</section>
+ <section><h3>Recorded payments by source</h3>
+ <a className="soft small" href={'/api/reports/recorded-payments?format=xlsx&'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb})}><Download size={14}/>Download payment details</a>{d.payment_sources?.length?d.payment_sources.map(p=><div className="sourceAmount" key={p.label}><span>{p.label}</span><b>{inr(p.amount)}</b></div>):<p className="muted">No recorded payments in this selection.</p>}</section>
  <section><h3>Weekly payments</h3>{d.weekly_payments.length?d.weekly_payments.map(w=><div className="weekAmount" key={w.week}><time dateTime={w.week}>{ddmmyyyy(w.week)}</time><span aria-hidden="true"><i style={{width:100*Number(w.amount)/Math.max(1,...d.weekly_payments.map(x=>Number(x.amount)))+'%'}}/></span><b>{inr(w.amount)}</b></div>):<p className="muted">No weekly payments in this selection.</p>}</section></div>
  <h3 className="queueHeading">Review queue</h3><div className="kpis">{queue.map(m=><button key={m.key} className={'kpi '+(Number(m.value)>0&&URGENT.includes(m.key)?'urgent':'')} onClick={()=>go(target[m.key])} title={hint[m.key]}><small>{m.label}</small><b>{m.value}</b>{m.amount&&<span>{inr(m.amount)}</span>}</button>)}</div>
  <div className="split2"><div><h3>Exceptions requiring attention</h3>{d.exceptions.length?<ul className="exlist">{d.exceptions.map((x,i)=><li key={i}><button className="linklike" onClick={()=>go(exTarget(x.link))}><Pill v={x.kind}/> {x.text}</button></li>)}</ul>:<p className="muted">No exceptions.</p>}
   </div>
-  <div><h3>Recent activity</h3><ul className="activity">{d.recent.map((a,i)=><li key={i}><b>{a.event}</b><small>{a.name||'System'} · {recordLabel(a.entity,a.entity_id)} · {stamp(a.time)}</small></li>)}</ul></div></div></section>
+  <div><h3>Recent activity</h3><ul className="activity">{d.recent.map((a,i)=><li key={i}><b>{a.event}</b><small>{a.name||'System'} · {recordLabel(a.entity,a.entity_id)} · {stamp(a.time)}</small></li>)}</ul></div></div></section></>
 }
 
 // ---------------- Expense policy check ----------------

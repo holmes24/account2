@@ -27,9 +27,10 @@ import httpx
 
 @asynccontextmanager
 async def lifespan(app):
-    import scanify
+    import scanify, field_interakt
     init(); stop=threading.Event()
     worker=threading.Thread(target=work,args=(stop,),daemon=True); worker.start()
+    interakt=threading.Thread(target=field_interakt.work,args=(stop,),daemon=True); interakt.start()
     sync=threading.Thread(target=scanify.work,args=(stop,),daemon=True); sync.start()
     try:
         yield
@@ -37,6 +38,7 @@ async def lifespan(app):
         stop.set()
         worker.join(timeout=2)
         sync.join(timeout=2)
+        interakt.join(timeout=2)
 
 app=FastAPI(title="FieldLedger Accounts API",version="1.0",lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"]+([os.environ["FIELDLEDGER_HOST"]] if os.environ.get("FIELDLEDGER_HOST") else []))
@@ -49,9 +51,9 @@ async def local_requests(req,call_next):
             return JSONResponse({"detail":"Origin mismatch."},status_code=403)
     response=await call_next(req)
     response.headers["X-Content-Type-Options"]="nosniff"
-    response.headers["Referrer-Policy"]="same-origin"
+    response.headers["Referrer-Policy"]="no-referrer"
     response.headers["X-Frame-Options"]="SAMEORIGIN"
-    response.headers["Cache-Control"]="no-store" if req.url.path.startswith("/api") else "no-cache"
+    response.headers["Cache-Control"]="no-store" if req.url.path.startswith(("/api", "/f/")) else "no-cache"
     return response
 
 @app.exception_handler(ValueError)
@@ -91,11 +93,15 @@ from review_flow import build_router as build_review_router
 app.include_router(build_review_router(user))
 from wage_registers import build_router as build_registers_router
 app.include_router(build_registers_router(user))
+from field_routes import build_router as build_links_router, build_public_router
+app.include_router(build_links_router(user))
+app.include_router(build_public_router())
 from v2_api import build_v2_router
 app.include_router(build_v2_router(user))
 
 @app.post("/api/setup")
 def setup(p:dict,req:Request):
+    require(os.environ.get("FIELDLEDGER_HTTPS") != "1", "Use private_server.py --create-owner on the server.")
     require(req.client and req.client.host in {"127.0.0.1","::1","testclient"},"Create the first account on the local computer.")
     with transaction() as db:
         require(not db.execute("SELECT 1 FROM account").fetchone(),"The workspace already has an owner.")
@@ -122,23 +128,37 @@ def state(db,u):
     fin=u["role"] in FINANCE
     people=[p for p in rows(db,"SELECT * FROM person ORDER BY name") if fin or p["id"] in {u["id"],u["pcs"]} or p["pcs"]==u["id"]]
     claims=[c for c in rows(db,"SELECT * FROM claim ORDER BY id DESC") if visible(u,c)]
+    financials = claim_totals(db,claims)
+    headers = {r["claim"]:r for r in rows(db,"SELECT * FROM sheet_header")}
+    people_by_id = {p["id"]:p for p in people}
     for c in claims:
-        c.update(balances(db,c["id"]))
-        hydrate_header(db,c)
-        totals={}
-        for category,value in db.execute("SELECT category,gross FROM line WHERE claim=?",(c["id"],)):
-            totals[category]=totals.get(category,Decimal(0))+Decimal(value)
-        c["category_totals"]={k:fmt(v) for k,v in totals.items()}
-        c["categories"]=list(totals)
+        summary, categories = financials[c["id"]]
+        c.update(summary)
+        header = headers.get(c["id"])
+        if header:
+            c.update({k:v for k,v in header.items() if k!="claim"})
+        elif c["person"] in people_by_id and (not c["pcs"] or c["pcs"] in people_by_id):
+            person = people_by_id[c["person"]]
+            c.update(employee_name=person["name"], designation=person["role"], employee_id=None,
+                     total_code=None, pcs_name=people_by_id.get(c["pcs"], {}).get("name"),
+                     submitted=c["created"][:10], source="Legacy local record")
+        else:
+            hydrate_header(db,c)
+        c["category_totals"]=categories
+        c["categories"]=list(categories)
         c["payment_status"]=("Recovery due" if Decimal(c["recoverable"])>0 else "Paid" if c["stage"]=="Paid" else "Partially Paid" if Decimal(c["allocated"])>0 else "Pending payment" if c["stage"]=="Approved" else "On hold" if c["stage"]=="On hold" else "Unpaid")
-        location=db.execute("SELECT state,city FROM person WHERE id=?",(c["person"],)).fetchone()
+        location=people_by_id.get(c["person"]) or db.execute("SELECT state,city FROM person WHERE id=?",(c["person"],)).fetchone()
         c.update(state=location["state"],city=location["city"])
     docs=rows(db,"SELECT id,name,owner,channel,received,status,error,json_extract(result,'$.kind') kind FROM document ORDER BY id DESC")
     ownids={p["id"] for p in people if p["id"]==u["id"] or p["pcs"]==u["id"]}
     if not fin:
         docs=[d for d in docs if d["owner"] in ownids]
     payments=[p for p in rows(db,"SELECT * FROM payment ORDER BY id DESC") if fin or p["person"] in ownids]
-    for p in payments: p["unallocated"]=fmt(unused(db,p))
+    used = {}
+    for pid, value in db.execute("SELECT a.payment,a.amount FROM allocation a JOIN claim c ON c.id=a.claim WHERE c.kind!='Advances'"):
+        used[pid] = used.get(pid, Decimal(0)) + Decimal(value)
+    for p in payments:
+        p["unallocated"] = fmt(Decimal(p["amount"]) - used.get(p["id"], 0))
     maps=[m for m in rows(db,"SELECT * FROM mapping") if fin or m["person"] in ownids]
     bids={m["beneficiary"] for m in maps}
     beneficiaries=[b for b in rows(db,"SELECT id,name,bank,substr(account_no,-4) last_four,ifsc FROM beneficiary") if fin or b["id"] in bids]
@@ -173,6 +193,10 @@ def wages_field_source(doc:int,u=Depends(user)):
     with connect() as db: item=allow_doc(db,u,doc)
     extension = Path(item["name"]).suffix.lower()
     path = DATA/"files"/item["digest"]
+    if extension == ".pdf":
+        from field_wages import image_wage_drafts
+        from supervisor_bills import read_text
+        return image_wage_drafts(json.loads(item["result"] or "{}").get("text") or read_text(path.read_bytes(), extension))
     if extension in {".png", ".jpg", ".jpeg", ".webp"}:
         from PIL import Image
         from intake import ocr
@@ -191,7 +215,9 @@ def scanify_demo():
 
 @app.get("/api/state")
 def getstate(u=Depends(user)):
-    with connect() as db: return state(db,u)
+    with connect() as db:
+        db.execute("BEGIN")
+        return state(db,u)
 
 @app.get("/api/claims/{cid}")
 def claim(cid:int,u=Depends(user)):
@@ -267,6 +293,7 @@ def export(kind:str="All",start:str="",end:str="",pcs:str="",person:str="",ulb:s
             if bank and (c["stage"]!="Approved" or Decimal(c["balance"])<=0): continue
             r=[c["id"],c["kind"],c["employee_name"],c["pcs_name"],c["ulb"],c["start"],c["end"],c["title"],c["stage"],c["gross"],c["deductions"],c["allocated"],c["balance"],c["employee_id"],c["total_code"],c["designation"],c["submitted"]]
             if bank:
+                if c["kind"]=="Wages": check_wage_payment(db,c["id"])
                 b=one(db,"SELECT * FROM beneficiary WHERE id=?",(c["beneficiary"],)); require(b["account_no"] and b["ifsc"],"An approved beneficiary is missing bank details.")
                 r.extend([b["name"],b["account_no"],b["ifsc"],b["bank"]])
             data.append(["'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v for v in r])

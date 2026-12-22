@@ -19,6 +19,7 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
  const [data,setData]=useState<T|null>(null),[error,setError]=useState('');
  const request=React.useRef(0);
  const current=React.useRef(path);
+ const loaded=React.useRef<string|null>(null);
  const load=async()=>{
   const url=current.current;
   if(!url)return;
@@ -26,15 +27,16 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
   setError('');
   try{
    const value=await api(url);
-   if(request.current===id)setData(value);
+   if(request.current===id){loaded.current=url;setData(value)}
   }catch(e:any){if(request.current===id)setError(e.message)}
  };
  useEffect(()=>{
+  if(!path||loaded.current!==path)setData(null);
   current.current=path;
   void load();
   return ()=>{current.current=null;request.current++};
  },[path,...deps]);
- return [data,error,load];
+ return [path&&loaded.current===path?data:null,error,load];
 }
 
 export type Col={key:string,label:string,render?:(row:any)=>any,num?:boolean,money?:boolean,date?:boolean,cls?:(row:any)=>string};

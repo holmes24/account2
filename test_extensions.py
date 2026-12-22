@@ -539,6 +539,16 @@ class WageComparisons(Base):
         result = self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/claims", json=dict(version=v())))
         self.assertEqual(len(result["created"]), 1)
         self.assertIn("Unlinked Helper", result["skipped"][0])
+        linked = next(y for y in self.ok(self.acct.get(f"/api/wage-comparisons/{cid}/payees")) if y["claim"])
+        blocked = self.acct.post("/api/wage-payments", json=dict(paid_on="2026-05-12", items=[dict(payee=linked["id"])]))
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("Use wage claim", blocked.json()["detail"])
+        payable = next(x for x in self.ok(self.acct.get("/api/v1/payables")) if x["key"] == f"wage-{cid}")
+        self.assertEqual(Decimal(payable["left"]), Decimal(800))
+        with connect() as db:
+            from bank_details import _sheet_rows
+            _, direct = _sheet_rows(db, dict(role="Accounts", id=self.acct_id), cid)
+            self.assertEqual([r["staff"] for r in direct], ["Unlinked Helper"])
         claim = self.sig.get(f"/api/claims/{result['created'][0]}").json()
         self.assertEqual((claim["stage"], claim["gross"]), ("Submitted", "800"))
         self.assertEqual(self.acct.post(f"/api/wage-comparisons/{cid}/action", json=dict(action="Revise", version=v(), note="change")).status_code, 400)
@@ -711,6 +721,37 @@ class BankDetails(WageComparisons):
             self.ok(self.acct.post(f"/api/wage-comparisons/payees/{y['id']}/bank", json=dict(beneficiary=bid)))
         return cid, self.acct.get(f"/api/wage-comparisons/{cid}/payees").json()
 
+    def test_revision_rechecks_original_and_shared_payment_references(self):
+        cid, workers = self._approved_with_bank("Revision check", ["One", "Two"], "2026-03-08", "2026-03-14")
+        def action(sid, step):
+            url = f"/api/wage-comparisons/{sid}"
+            version = self.ok(self.acct.get(url))["version"]
+            client = self.sig if step == "Approve" else self.acct
+            return client.post(url+"/action", json=dict(action=step, version=version, note="Review source"))
+        revised = self.ok(action(cid, "Revise"))["id"]
+        self.ok(action(revised, "Submit"))
+        self.checks("wage", revised)
+        batch = self.ok(self.acct.post("/api/wage-payments", json=dict(paid_on="2026-03-15",
+            items=[dict(payee=w["id"], utr="SHARED8871") for w in workers])))
+        blocked = action(revised, "Approve")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("recorded payments", blocked.text)
+        self.assertIn("recorded payments", action(cid, "Revise").text)
+        self.assertEqual(self.ok(self.acct.get(f"/api/wage-comparisons/{cid}"))["status"], "Approved")
+        def shared():
+            return [r for r in self.ok(self.acct.get("/api/reports/payment-checks"))["rows"] if r[1]=="SHARED8871"]
+        self.assertEqual(shared(), [], "One bulk reference within wages is valid")
+        self.put("payments", type="Company QR", person=self.w1, date="2026-03-15", amount="100",
+                 ref="shared 8871", purpose="Cross-register example")
+        self.assertEqual(len(shared()), 3)
+        for wid in batch["ids"]:
+            self.ok(self.acct.post(f"/api/wage-payments/{wid}/reverse", json=dict(reason="Bank returned the transfer")))
+        self.assertEqual(shared(), [])
+        self.ok(action(revised, "Approve"))
+        self.assertEqual(self.ok(self.acct.get(f"/api/wage-comparisons/{cid}"))["status"], "Revised")
+        self.assertEqual(self.field.get("/api/reports/payment-checks").status_code, 400)
+        self.assertEqual(self.field.get("/api/reports/open-balances").status_code, 400)
+
     def test_mark_paid_bulk_reverse_and_list(self):
         cid, ys = self._approved_with_bank("Pay Team", ["Pay One", "Pay Two"], "2026-05-04", "2026-05-10")
         a, b = ys
@@ -734,6 +775,14 @@ class BankDetails(WageComparisons):
         self.assertEqual(self.acct.get("/api/wage-payments/status").json()[str(cid)]["state"], "Part paid")
         self.assertEqual(self.acct.get("/api/wage-payments?search=BULK123").json()["count"], 1)
         self.assertEqual(self.acct.get("/api/wage-payments?search=BULK123&reversed=1").json()["items"][0]["reverse_reason"] in ("Returned by bank", ""), True)
+        query = "?start=2026-05-12&end=2026-05-12&ulb=Sample%20Nagar%20Panchayat"
+        ledger = self.ok(self.acct.get("/api/reports/recorded-payments"+query))["rows"]
+        self.assertEqual(len([r for r in ledger if r[6] == "BULK123"]), 1)
+        dash = self.ok(self.acct.get("/api/dashboard"+query))
+        self.assertEqual(sum(Decimal(r[-1]) for r in ledger), Decimal(next(m["value"] for m in dash["metrics"] if m["key"]=="paid")))
+        version = self.ok(self.acct.get(f"/api/wage-comparisons/{cid}"))["version"]
+        skipped = self.ok(self.acct.post(f"/api/wage-comparisons/{cid}/claims", json=dict(version=version)))["skipped"]
+        self.assertEqual(sum("already paid" in reason for reason in skipped), 1)
         cid2, ys2 = self._approved_with_bank("Other Team", ["Other One"], "2026-05-04", "2026-05-10")
         self.assertEqual(self.acct.post("/api/wage-payments", json=dict(paid_on="2026-05-13", items=[dict(payee=ys2[0]["id"], utr="BULK123")])).status_code, 400, "UTR from another transfer is refused")
         raw = self.acct.get("/api/wage-payments/xlsx?search=Pay")
@@ -868,6 +917,12 @@ class ExpensePolicies(Base):
         claim = self.sig.get(f"/api/claims/{cid}").json()
         proposed = [d for d in claim["deduction_rows"] if d["status"] == "Proposed"]
         self.assertEqual([d["amount"] for d in proposed], ["30.40"])
+        url = "/api/reports/deduction-report?start=2026-08-02&end=2026-08-02&status="
+        ref = f"FL-{cid:05d}"
+        self.assertEqual([r[5] for r in self.ok(self.acct.get(url+"proposed"))["rows"] if r[0]==ref], ["30.40"])
+        self.assertFalse([r for r in self.ok(self.acct.get(url+"Approved"))["rows"] if r[0]==ref])
+        lines = self.ok(self.acct.get("/api/reports/expense-register?start=2026-08-03&end=2026-08-03"))["rows"]
+        self.assertEqual([r[5] for r in lines if r[0]==ref], ["Xerox"])
         self.assertEqual(claim["balance"], "3328", "A proposed deduction does not reduce the balance")
         again = self.acct.get(f"/api/claims/{cid}/policy-check").json()
         self.assertEqual(self.acct.post(f"/api/claims/{cid}/policy-deductions", json=dict(version=again["version"], source=self.doc)).status_code, 400, "No duplicate proposals")
@@ -968,6 +1023,27 @@ class RegistersAndPayments(Base):
         extra = {"person": self.w1, "beneficiary": self.b1, **extra}
         return self.put("payments", client=client or self.acct, type=typ, date=when, amount=amount, purpose="Fixture", ref=ref, **extra)
 
+    def test_management_comparison_boundaries_permissions_and_export(self):
+        for i, (when, amount) in enumerate([("2024-02-26", "500"), ("2024-02-27", "10.05"),
+                                           ("2024-02-28", "0.08"), ("2024-02-29", "1.11"),
+                                           ("2024-03-01", "3.02"), ("2024-03-02", "400")]):
+            self.payment("Company QR", amount, f"LEAP-TEST-{i}", when=when)
+        qs = "?start=2024-02-29&end=2024-03-01&ulb=Sample%20Nagar%20Panchayat"
+        route = "/api/management/payments"
+        data = self.ok(self.acct.get(route+qs))
+        self.assertEqual((data["previous_start"], data["previous_end"], data["counts"]),
+                         ("2024-02-27", "2024-02-28", [2, 2]))
+        self.assertEqual(data["total"], dict(label="Recorded payments", previous="10.13", current="4.13", change="-6.00"))
+        self.assertEqual(data["sources"][0]["change"], "-6.00")
+        self.assertEqual(self.ok(self.acct.get(route+qs.replace("Sample", "Other")))["locations"], [])
+        self.assertEqual(self.field.get(route+qs).status_code, 400)
+        for start in ("2024-03-02", "2022-01-01", "2024-02-30", "0001-01-01"):
+            self.assertEqual(self.acct.get(route+qs.replace("2024-02-29", start)).status_code, 400)
+        report = "/api/reports/payment-comparison"+qs
+        self.assertEqual(self.ok(self.acct.get(report))["rows"][0][-3:], ["10.13", "4.13", "-6.00"])
+        book = load_workbook(io.BytesIO(self.acct.get(report+"&format=xlsx").content))
+        self.assertEqual(list(book.active.values)[-1][-3:], (10.13, 4.13, -6))
+
     def test_advance_deadline_overdue_and_settlement(self):
         person = self.put("people", name="Advance Holder", role="FS", pcs=self.pcs, ulb="Sample Nagar Panchayat")
         bank = self.put("beneficiaries", name="Advance Holder", bank="Fixture Bank", ifsc="TEST0000002", account_no="000000022")
@@ -1008,6 +1084,17 @@ class RegistersAndPayments(Base):
         self.assertNotEqual(self.acct.post("/api/records/allocations", json=dict(payment=pay, claim=claim, amount="1")).status_code, 200, "No duplicate settlement")
         status = {p["ref"]: p for p in self.acct.get("/api/registers/payments").json()}
         self.assertTrue(status["QR-EMP-77"]["status"].startswith("Employee-paid"))
+
+    def test_private_server_and_report_boundaries(self):
+        from private_server import hostname, create_owner
+        self.assertEqual(hostname("Ledger.Example.TS.net"), "ledger.example.ts.net")
+        for invalid in ("", "*", "public.*.com", "https://example.com", "example.com:443"):
+            with self.assertRaises(ValueError):
+                hostname(invalid)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            create_owner("Second", "other", "not-a-real-login")
+        self.assertEqual(self.field.get("/api/reports/recorded-payments").status_code, 400)
+        self.assertEqual(self.acct.get("/api/reports/recorded-payments?start=2026-07-01&end=2026-06-01").status_code, 400)
 
     def test_dashboard_keeps_amounts_separate_and_reports_export(self):
         claim = self.expense("750", when="2026-05-02")
@@ -1185,6 +1272,8 @@ class SupervisorExpenses(Base):
         self.ok(self.acct.post("/api/supervisor-payments", json=pay))
         s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sid}"))
         self.assertEqual((s["pay"]["state"], s["pay"]["paid"], s["pay"]["balance"]), ("Part paid", "200", "300"))
+        open_rows = self.ok(self.acct.get("/api/reports/open-balances"))["rows"]
+        self.assertEqual(next(r[6:] for r in open_rows if r[0]==f"FS-{sid:05d}"), ["500", "200", "300", "0"])
         # The same approved amount, transfer and balance must reach the read API.
         key = f"expense-{sid}"
         outstanding = self.ok(self.acct.get("/api/v1/payables"))
@@ -1363,6 +1452,9 @@ class SupervisorExpenses(Base):
         self.assertEqual(self.ok(self.acct.post(f"/api/supervisor-expenses/advances/{adv}/return", json=dict(date="2026-09-12", amount="400", mode="Cash")))["outstanding"], "0")
         a = next(x for x in self.ok(self.acct.get(f"/api/supervisor-expenses/advances?supervisor={sup}"))["items"] if x["id"] == adv)
         self.assertEqual((a["adjusted"], a["recovered"], a["outstanding"]), ("600", "400", "0"))
+        ledger = self.ok(self.acct.get("/api/reports/advance-reconciliation"))["rows"]
+        row = next(r for r in ledger if r[0] == f"FA-{adv}")
+        self.assertEqual(row[7:], ["1000", "0", "600", "400", "0", "600"], "Draft is reserved but still outstanding")
         self.assertEqual(self.ok(self.acct.get(f"/api/supervisor-expenses/advances?supervisor={sup}&open=1"))["items"], [])
         self.assertEqual(self.acct.post(f"/api/supervisor-expenses/adjustments/{hold['adjustment']}/remove", json={}).status_code, 400, "An approved sheet's hold stays")
 
@@ -2330,6 +2422,8 @@ class ProcessSheetDec2026(Base):
         row = next(x for x in self.ok(self.acct.get("/api/wage-registers/backdated"))["items"] if x["id"] == a)
         self.assertEqual((row["status"], row["reference"], row["paid_on"], row["paid_account"], row["holder"]), ("Paid", "", "2026-11-21", "5566778899", "Sita Pawar"))
         self.assertEqual(self.acct.post(f"/api/wage-registers/backdated/{a}", json=dict(action="bank", beneficiary=None)).status_code, 400, "Paid entry keeps its account")
+        records = self.ok(self.acct.get("/api/reports/recorded-payments?ulb=Karjat&start=2026-11-21&end=2026-11-21"))["rows"]
+        self.assertEqual([r[-1] for r in records if r[2]==f"BP-{a}"], ["40"])
         # By hand, once the bank account is picked; cancel puts it back to approved.
         self.ok(self.acct.post(f"/api/wage-registers/backdated/{b}", json=dict(action="bank", beneficiary=kid)))
         self.ok(self.acct.post(f"/api/wage-registers/backdated/{b}", json=dict(action="paid", reference="YESB0003", paid_on="2026-11-22", paid_from="YES BANK")))
@@ -2375,6 +2469,269 @@ class ProcessSheetDec2026(Base):
         sid = self._sheet("Other Coord Sup", start="2026-11-23", end="2026-11-28")
         self.assertEqual(self.coord.get(f"/api/review/expense/{sid}/summary").status_code, 400, "Not this coordinator's sheet")
         self.assertEqual(self.field.get("/api/review/notices").status_code, 400)
+
+
+class SupervisorLinks(Base):
+    """The private phone link: what a supervisor sends arrives in the flow Accounts already use."""
+
+    def make(self, name, **extra):
+        sid = self.ok(self.acct.post("/api/supervisor-expenses/supervisors", json=dict(dict(name=name, pc_name="Link PC", ulb="Sample Nagar Panchayat"), **extra)))["id"]
+        path = self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="create")))["path"]
+        return sid, TestClient(app), path + "/api/"
+
+    @staticmethod
+    def picture(shade, size=(400, 300)):
+        from PIL import Image
+        buf = io.BytesIO(); Image.new("RGB", size, (shade, 120, 90)).save(buf, "PNG")
+        return buf.getvalue()
+
+    def shoot(self, phone, api, fid, shade):
+        return self.ok(phone.post(api + "photos", data=dict(form=fid), files={"file": ("bill.png", self.picture(shade), "image/png")}))["id"]
+
+    @staticmethod
+    def entry(n, date, category, amount, **extra):
+        return dict(dict(id=f"e{n}", date=date, category=category, amount=amount, description="", km="", paid="me", bill="", photos=[]), **extra)
+
+    def fill(self, phone, api, fid, data, send=True):
+        f = self.ok(phone.get(f"{api}forms/{fid}"))
+        version = self.ok(phone.post(f"{api}forms/{fid}", json=dict(version=f["version"], data=data)))["version"]
+        if send:
+            self.ok(phone.post(f"{api}forms/{fid}/send", json=dict(version=version)))
+        return self.ok(phone.get(f"{api}forms/{fid}"))
+
+    def test_link_is_private_and_can_be_changed(self):
+        sid, phone, api = self.make("Link Owner")
+        self.assertEqual(phone.get(api[:-5]).status_code, 200)
+        home = self.ok(phone.get(api + "home"))
+        self.assertEqual((home["name"], home["forms"], len(home["periods"]), len(home["weeks"])), ("Link Owner", [], 3, 3))
+        self.assertTrue(all(a <= b for a, b in home["periods"] + home["weeks"]))
+        self.assertTrue(self.ok(phone.get(api + "ulbs"))["items"] is not None)
+        self.assertEqual(phone.get("/api/supervisor-links").status_code, 401, "The link is not a login")
+        for client in (self.field, self.coord):
+            self.assertGreaterEqual(client.get("/api/supervisor-links").status_code, 400)
+            self.assertGreaterEqual(client.post(f"/api/supervisor-links/{sid}", json=dict(action="renew")).status_code, 400)
+        bad = phone.get("/f/" + "x" * 24 + "/api/home")
+        self.assertEqual((bad.status_code, bad.json()["link"]), (403, "off"))
+        new = self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="renew")))["path"]
+        self.assertEqual(phone.get(api + "home").status_code, 403, "The old link stops")
+        self.ok(phone.get(new + "/api/home"))
+        self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="off")))
+        self.assertEqual(phone.get(new + "/api/home").status_code, 403)
+        row = next(x for x in self.ok(self.acct.get("/api/supervisor-links"))["items"] if x["supervisor"] == sid)
+        self.assertEqual((row["state"], row["path"]), ("Off", ""))
+        self.assertEqual(self.ok(self.acct.post(f"/api/supervisor-links/{sid}", json=dict(action="on")))["path"], new)
+        self.assertEqual(self.acct.post("/api/supervisor-links/address", json=dict(address="javascript:alert(1)")).status_code, 400)
+        self.assertEqual(self.ok(self.acct.post("/api/supervisor-links/address", json=dict(address="https://sheets.example.com/")))["address"], "https://sheets.example.com")
+        self.ok(self.acct.post("/api/supervisor-links/address", json=dict(address="")))
+
+    def test_outside_server_shows_only_the_links(self):
+        import field_server
+        _, _, api = self.make("Outside Sup")
+        out = TestClient(field_server.app)
+        self.ok(out.get(api + "home"))
+        for path in ("/", "/api/session", "/api/supervisor-links", "/static/app.js", "/docs", "/openapi.json", "/api/supervisor-expenses"):
+            self.assertEqual(out.get(path).status_code, 404, path)
+        self.assertEqual(out.get(api + "home").headers["cache-control"], "no-store")
+
+    def test_expense_sheet_from_phone_to_final_sheet(self):
+        sid, phone, api = self.make("Phone Sup")
+        _, other, other_api = self.make("Other Phone")
+        fid = self.ok(phone.post(api + "forms", json=dict(kind="expense", period_start="2026-03-11", period_end="2026-03-20")))["id"]
+        self.assertTrue(self.ok(phone.post(api + "forms", json=dict(kind="expense", period_start="2026-03-11", period_end="2026-03-20")))["existing"])
+        self.assertEqual(phone.post(api + "forms", json=dict(kind="expense", period_start="2026-03-15", period_end="2026-03-25")).status_code, 400, "Overlapping dates")
+        one_, two = self.shoot(phone, api, fid, 10), self.shoot(phone, api, fid, 200)
+        self.assertEqual(other.get(f"{other_api}forms/{fid}").status_code, 400, "Not another supervisor's sheet")
+        self.assertEqual(other.get(f"{other_api}photos/{one_}").status_code, 400)
+        self.assertEqual(phone.get(f"{api}photos/{one_}").headers["content-type"], "image/jpeg")
+        e = self.entry
+        bad = self.fill(phone, api, fid, dict(entries=[e(1, "2026-03-25", "Auto", "50")]), send=False)
+        self.assertEqual(phone.post(f"{api}forms/{fid}/send", json=dict(version=bad["version"])).status_code, 400, "Outside the dates")
+        self.assertEqual(phone.post(f"{api}forms/{fid}", json=dict(version=1, data=dict(entries=[]))).status_code, 400, "Changed on another phone")
+        data = dict(note="Please pay soon", entries=[e(1, "2026-03-12", "Auto", "50", km="7", photos=[one_], bill="photo"), e(2, "2026-03-11", "Lunch", "120.50", bill="none"),
+                                                     e(3, "2026-03-13", "Hotel / Lodge", "900", bill="later"), e(4, "2026-03-13", "Xerox", "30", paid="company", photos=[two])])
+        f = self.fill(phone, api, fid, data)
+        self.assertEqual((f["state"]["key"], f["total"], f["count"], f["can_change"], f["editing"]), ("received", "1100.50", 4, True, False))
+        # Changed before Accounts started: the new one replaces it.
+        self.ok(phone.post(f"{api}forms/{fid}/reopen"))
+        data["entries"][1]["amount"] = "110"
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{fid}"))["state"]["key"], "changing")
+        self.fill(phone, api, fid, data)
+        with connect() as db:
+            states = [tuple(r) for r in db.execute("SELECT id,status FROM fs_upload WHERE supervisor=? ORDER BY id", (sid,))]
+        self.assertEqual([s for _, s in states], ["Replaced", "Open"])
+        uid = states[-1][0]
+        d = self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{uid}"))
+        self.assertEqual((d["counts"]["Only in upload"], d["from_link"], len(d["photos"])), (4, True, 2))
+        # Sent back with a reason, corrected and sent again.
+        back = f"/api/supervisor-submissions/expenses/{uid}/return"
+        self.assertEqual(self.acct.post(back, json=dict(reason="")).status_code, 400)
+        self.assertGreaterEqual(self.field.post(back, json=dict(reason="Not allowed")).status_code, 400)
+        self.ok(self.acct.post(back, json=dict(reason="Hotel bill says 850")))
+        f = self.ok(phone.get(f"{api}forms/{fid}"))
+        self.assertEqual((f["state"]["key"], f["note"]), ("returned", "Hotel bill says 850"))
+        self.ok(phone.post(f"{api}forms/{fid}/reopen"))
+        data["entries"][2]["amount"] = "850"
+        self.fill(phone, api, fid, data)
+        with connect() as db:
+            uid = db.execute("SELECT id FROM fs_upload WHERE supervisor=? AND status='Open'", (sid,)).fetchone()[0]
+        d = self.ok(self.acct.get(f"/api/supervisor-expenses/uploads/{uid}"))
+        rid = {r["uploaded"]["category"]: r["id"] for r in d["rows"]}
+        pick = {i: dict(choice="include") for i in rid.values()}
+        pick[rid["Xerox"]] = dict(choice="exclude")
+        self.ok(self.acct.post(f"/api/supervisor-expenses/uploads/{uid}/decide", json=dict(decisions=pick)))
+        self.assertFalse(self.ok(phone.get(f"{api}forms/{fid}"))["can_change"])
+        self.assertEqual(phone.post(f"{api}forms/{fid}/reopen").status_code, 400, "Accounts have started")
+        sheet = self.ok(self.acct.post(f"/api/supervisor-expenses/uploads/{uid}/settle", json={}))["sheet"]
+        s = self.ok(self.acct.get(f"/api/supervisor-expenses/{sheet}"))
+        self.assertEqual(s["total"], "1010")
+        with connect() as db:
+            bills = {r["digest"]: dict(r) for r in db.execute("SELECT b.*,l.amounts FROM fs_bill b LEFT JOIN fs_expense_line l ON l.id=b.line WHERE b.supervisor=?", (sid,))}
+            mine = {r["id"]: r["digest"] for r in db.execute("SELECT id,digest FROM fs_form_photo WHERE form=?", (fid,))}
+        self.assertEqual((bills[mine[one_]]["status"], json.loads(bills[mine[one_]]["amounts"])), ("Added", {"Auto": "50"}))
+        self.assertEqual(bills[mine[two]]["status"], "Not added")
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{fid}"))["state"]["key"], "checking")
+        # The bill that was to come later.
+        late = self.ok(phone.get(api + "home"))["late"]
+        self.assertEqual([(x["category"], x["amount"]) for x in late], [("Hotel / Lodge", "850")])
+        self.assertEqual(other.post(other_api + "bills", data=dict(line=late[0]["id"]), files={"file": ("h.png", self.picture(77), "image/png")}).status_code, 400)
+        self.ok(phone.post(api + "bills", data=dict(line=late[0]["id"]), files={"file": ("h.png", self.picture(77), "image/png")}))
+        self.assertEqual(self.ok(phone.get(api + "home"))["late"], [])
+        # Excel of the same dates cannot sneak in a second sheet.
+        self.assertEqual(phone.post(api + "paper", data=dict(kind="expense", period_start="2026-03-11", period_end="2026-03-20"),
+                                    files={"file": ("x.xlsx", b"bad", XLSX)}).status_code, 400)
+
+    def test_interakt_signed_delivery(self):
+        import hashlib
+        import hmac
+        import field_interakt as wa
+        from field_server import app as field_app
+        from unittest.mock import patch
+        sid, phone, path = self.make("Interakt QA")
+        number = "919999000071"
+        self.ok(self.acct.post(f"/api/supervisor-links/interakt/{sid}", json={"phone":number}))
+        payload = dict(type="message_received",timestamp="2026-03-24T21:10:00",data=dict(
+            customer=dict(channel_phone_number=number),
+            message=dict(id="fixture-signed-qr", message_content_type="Image", message="QR",
+                         media_url="https://example.org/fixture.jpg")))
+        body = json.dumps(payload).encode()
+        headers = {"Interakt-Signature":"sha256="+hmac.new(b"fixture",body,hashlib.sha256).hexdigest()}
+        provider = TestClient(field_app)
+        with patch.dict(os.environ, FIELD_INTERAKT_SECRET="fixture"), patch.object(wa,"fetch",return_value=self.picture(99)):
+            self.assertEqual(provider.post("/interakt",content=body).status_code,403)
+            for _ in range(2):
+                self.ok(provider.post("/interakt",content=body,headers=headers))
+            for _ in range(50):
+                home = self.ok(phone.get(path+"home"))
+                if home["qrs"]:
+                    break
+                time.sleep(.1)
+        self.assertEqual(len(home["qrs"]),1)
+        self.assertEqual(home["qrs"][0]["date"],"2026-03-25")
+        self.assertEqual(home["qrs"][0]["status"],"pending")
+        self.assertEqual(provider.get("/api/session").status_code,404)
+        self.ok(self.acct.post(f"/api/supervisor-links/{sid}",json=dict(action="off")))
+        with connect() as db:
+            self.assertIsNone(wa.sender(db,number))
+
+    def test_whatsapp_manual_case(self):
+        from unittest.mock import patch
+        sid, phone, path = self.make("Import QA")
+        other, other_phone, opath = self.make("Another QA")
+        def send(name, raw, caption=""):
+            return self.acct.post(f"/api/supervisor-links/import/{sid}",data={"caption":caption},files={"file":(name,raw)})
+        with patch("supervisor_bills.read_text",return_value="Xerox\n24/03/2026\nTotal 45"):
+            self.assertIn("added to draft",self.ok(send("receipt.png",self.picture(124),"Bill"))["result"])
+            self.assertIn("Duplicate",self.ok(send("receipt.png",self.picture(124),"Bill"))["result"])
+        self.assertEqual(self.ok(other_phone.get(opath+"home"))["bills"],[])
+        with patch("supervisor_bills.read_text",return_value=""):
+            self.assertIn("check in Bill photos",self.ok(send("blur.png",self.picture(125),"Bill"))["result"])
+        self.assertEqual(self.ok(phone.get(path+"home"))["bills"][0]["tab"],"unclear")
+        def sheet(head,row):
+            w=Workbook()
+            w.active.append(head)
+            w.active.append(row)
+            buf=io.BytesIO()
+            w.save(buf)
+            return buf.getvalue()
+        raw=sheet(["Date","Category","Amount"],[date(2026,3,24),"Xerox",45])
+        self.assertIn("ready for comparison",self.ok(send("expense.xlsx",raw))["result"])
+        self.assertEqual(send("expense.xlsx",raw).status_code,400)
+        wages=sheet(["Worker","ULB","Work period","Date","H","S","L","D","M"],
+            ["Employee","Sample Nagar Panchayat","23/03/2026 to 29/03/2026",date(2026,3,24),5,2,0,0,0])
+        self.assertIn("Wage sheet", self.ok(send("wages.xlsx",wages))["result"])
+        self.assertEqual(send("wages.xlsx",wages,"Wages 01/03/2026 to 07/03/2026").status_code,400)
+        self.assertEqual(len(self.ok(phone.get(path+"home"))["forms"]),2)
+
+    def test_interakt_photo_comparison(self):
+        from unittest.mock import patch
+        sid, phone, path = self.make("Photo Sheet QA")
+        with patch("supervisor_bills.read_text",return_value="Expense sheet\n24/03/2026 Xerox 45\n25/03/2026 Auto 40"):
+            self.ok(self.acct.post(f"/api/supervisor-links/import/{sid}",
+                    data=dict(caption="Expenses 21/03/2026 to 31/03/2026"),files={"file":("photo.png",self.picture(87))}))
+        with connect() as db:
+            b=db.execute("select id,guess from fs_bill where supervisor=?",(sid,)).fetchone()
+        entries=json.loads(b["guess"])["rows"]
+        self.assertEqual([x["amount"] for x in entries],["45","40"])
+        url=f"/api/supervisor-submissions/photo-sheet/{b['id']}"
+        self.assertEqual(self.field.post(url,json={"entries":entries}).status_code,400)
+        self.ok(self.acct.post(url,json={"entries":entries}))
+        self.assertEqual(self.acct.post(url,json={"entries":entries}).status_code,400)
+        with connect() as db:
+            self.assertEqual(db.execute("select status from fs_upload where supervisor=?",(sid,)).fetchone()[0],"Open")
+
+    def test_wage_sheet_from_phone(self):
+        sid, phone, api = self.make("Wage Phone")
+        start = dict(kind="wage", period_start="2026-03-23", period_end="2026-03-28", ulb="Sample Nagar Panchayat")
+        fid = self.ok(phone.post(api + "forms", json=start))["id"]
+        teams = [dict(id="a", names=["Worker K", "Worker L"], days={"2026-03-23": dict(t="30"), "2026-03-24": dict(t="2")}),
+                 dict(id="b", names=["=HYPERLINK(1)"], days={"2026-03-23": dict(t="12")})]
+        f = self.fill(phone, api, fid, dict(split=False, rate="16", teams=teams))
+        self.assertEqual((f["state"]["key"], f["total"], f["count"]), ("received", "44", 2))
+        item = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["id"] == fid)
+        self.assertEqual((item["state"], item["rate"], item["total"]), ("New", "16", "44"))
+        src = self.ok(self.acct.get("/api/wages/field-source", params=dict(doc=item["doc"])))
+        self.assertEqual([(r["identity"], r["persons"], r["total_plates"], r["counts"]["h"]) for r in src["records"]],
+                         [("Worker K & Worker L", "2", "32", None), ("=HYPERLINK(1)", "1", "12", None)])
+        self.assertEqual(src["records"][0]["daily"][0]["h"], "", "Types not given stay blank, not zero")
+        # Sent back, split by type, sent again.
+        self.ok(self.acct.post(f"/api/supervisor-submissions/wages/{fid}/return", json=dict(reason="Give house and street plates")))
+        self.ok(phone.post(f"{api}forms/{fid}/reopen"))
+        teams[0]["days"] = {"2026-03-23": dict(h="20", s="10"), "2026-03-24": dict(h="2")}
+        self.fill(phone, api, fid, dict(split=True, rate="16", teams=teams[:1]))
+        item = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["id"] == fid)
+        rec = self.ok(self.acct.get("/api/wages/field-source", params=dict(doc=item["doc"])))["records"][0]
+        self.assertEqual(rec["counts"], dict(h="22", s="10", l="0", d="0", m="0"))
+        self.assertNotIn("total_plates", rec)
+        # The next week starts with the same teams.
+        copy = self.ok(phone.post(api + "forms", json=dict(start, period_start="2026-03-30", period_end="2026-04-04", copy=True)))["id"]
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{copy}"))["data"]["teams"], [dict(id="a", names=["Worker K", "Worker L"], days={}, note="")])
+        self.ok(phone.post(f"{api}forms/{copy}/delete"))
+        # Accounts use it on a wage sheet: the supervisor can no longer change it.
+        counts = dict(h=22, s=10, l=0, d=0, m=0)
+        self.ok(self.acct.post("/api/wage-comparisons", json=dict(ulb="Sample Nagar Panchayat", period_from="2026-03-23", period_to="2026-03-28", wage_type="Regular wages",
+            accounts_doc=self.doc, field_doc=item["doc"], lines=[dict(label="Worker K", role="Worker", basis="Per plate", field=counts, accounts=counts, rate_source="Card",
+                                                                      payees=[dict(name="Worker A", rate="8", person=self.w1)])])))
+        f = self.ok(phone.get(f"{api}forms/{fid}"))
+        self.assertEqual((f["state"]["key"], f["can_change"]), ("checking", False))
+        self.assertEqual(self.acct.post(f"/api/supervisor-submissions/wages/{fid}/return", json=dict(reason="Too late")).status_code, 400)
+
+    def test_photos_qr_and_paper(self):
+        sid, phone, api = self.make("Snap Sup")
+        send = lambda: phone.post(api + "bills", files={"file": ("b.png", self.picture(33), "image/png")})
+        self.assertFalse(self.ok(send())["duplicate"])
+        self.assertTrue(self.ok(send())["duplicate"])
+        self.assertEqual(phone.post(api + "bills", files={"file": ("b.png", b"<script>", "image/png")}).status_code, 400)
+        qr = dict(date="2026-03-12", amount="250", note="Xerox shop", key="a" * 20)
+        self.ok(phone.post(api + "qr", data=qr, files={"file": ("q.png", self.picture(44), "image/png")}))
+        rows = [x for x in self.ok(self.acct.get("/api/qr-inbox"))["items"] if x["supervisor"] == sid]
+        self.assertEqual(rows[0]["note"], "Supervisor asks for ₹250 · Xerox shop")
+        paper = dict(kind="wage", period_start="2026-03-23", period_end="2026-03-28", ulb="Sample Nagar Panchayat")
+        self.ok(phone.post(api + "paper", data=paper, files={"file": ("sheet.png", self.picture(55), "image/png")}))
+        item = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["name"] == "Snap Sup")
+        self.assertEqual((item["source"], item["state"]), ("photo", "New"))
+        self.ok(self.acct.post(f"/api/supervisor-submissions/wages/{item['id']}/return", json=dict(not_needed=True)))
+        self.ok(phone.post(api + "paper", data=dict(paper, kind="expense"), files={"file": ("exp.png", self.picture(66), "image/png")}))
+        self.assertEqual(len([f for f in self.ok(phone.get(api + "home"))["forms"]]), 2)
 
 
 if __name__ == "__main__":
