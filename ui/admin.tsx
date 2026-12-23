@@ -3,7 +3,7 @@ import {Download,FileText} from 'lucide-react';
 import {api,Modal,sum} from './lib';
 import {PolicyEditor,BLANK,describePolicy} from './policy-editor';
 import {DataTable,Pill,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,stamp} from './workbench';
-import {AUDIT_TYPES,ENTITY,recordLabel,plainDetail} from './plain';
+import {AUDIT_TYPES,ENTITY,recordLabel,plainDetail,eventText} from './plain';
 
 // ---------------- Rate master ----------------
 const RULE_STATUS:any={'Pending confirmation':['Awaiting approval','amber'],Confirmed:['In use','good'],Retired:['No longer used','grey'],Rejected:['Rejected','red']};
@@ -55,10 +55,10 @@ function Decide({p,retire=false,done}:any){const [d,D]=useState(retire?'':(p.eff
 // ---------------- Audit log ----------------
 export function AuditLog(){
  const [q,Q]=useState({entity:'',start:'',end:'',search:''});const [data,err,load]=useLoad<any[]>('audit?'+new URLSearchParams(q),[JSON.stringify(q)]);
- return <Section title="Audit log" sub="Every financial action is recorded with the person and time. Entries cannot be edited." actions={<a className="soft small" href={'/api/reports/audit-exceptions?format=xlsx&start='+q.start+'&end='+q.end}><Download size={14}/>Exceptions to Excel</a>}>
+ return <Section title="Who did what" sub="Every financial action is recorded with the person and time. Entries cannot be edited." actions={<a className="soft small" href={'/api/reports/audit-exceptions?format=xlsx&start='+q.start+'&end='+q.end}><Download size={14}/>Exceptions to Excel</a>}>
   <div className="fields four"><L label="Record type"><select value={q.entity} onChange={e=>Q({...q,entity:e.target.value})}><option value="">All</option>{AUDIT_TYPES.map(x=><option key={x} value={x}>{ENTITY[x]||x}</option>)}</select></L>
   <L label="From"><input type="date" value={q.start} onChange={e=>Q({...q,start:e.target.value})}/></L><L label="To"><input type="date" value={q.end} onChange={e=>Q({...q,end:e.target.value})}/></L><L label="Contains"><input value={q.search} onChange={e=>Q({...q,search:e.target.value})}/></L></div>
-  <ErrorText e={err}/><DataTable search={false} rows={data||[]} cols={[{key:'time',label:'Time',render:r=>stamp(r.time)},{key:'actor',label:'By'},{key:'event',label:'Action'},{key:'entity',label:'Record',render:r=>recordLabel(r.entity,r.entity_id)},{key:'detail',label:'Detail',render:r=><span className="wrapcell">{plainDetail(r.detail)}</span>}]}/></Section>
+  <ErrorText e={err}/><DataTable search={false} rows={data||[]} cols={[{key:'time',label:'Time',render:r=>stamp(r.time)},{key:'actor',label:'By'},{key:'event',label:'Action',render:r=>eventText(r.event)},{key:'entity',label:'Record',render:r=>recordLabel(r.entity,r.entity_id)},{key:'detail',label:'Detail',render:r=><span className="wrapcell">{plainDetail(r.detail)}</span>}]}/></Section>
 }
 
 // ---------------- Report centre ----------------
@@ -77,7 +77,7 @@ export function ReportCenter({s}:any){
  };
  const qs=new URLSearchParams(Object.entries(f).filter(([k,v])=>v&&supports[k==='start'||k==='end'?'dates':k])).toString();
  const ulbs=[...new Set([...(s.people||[]).map(p=>p.ulb),...(s.claims||[]).map(c=>c.ulb)].filter(Boolean))];
- return <div className="wb-grid"><Section title="Report centre" sub="Reports reflect saved data and recorded approval and payment status. An exported document is never marked paid unless a payment is recorded.">
+ return <div className="wb-grid"><Section title="Reports to download" sub="Reports reflect saved data and recorded approval and payment status. An exported document is never marked paid unless a payment is recorded.">
   <div className="reportnav">{Object.entries(groups).map(([g,xs]:any)=><div key={g}><small>{g}</small>{xs.map(x=><button key={x} className={name===x?'active':''} onClick={()=>{N(x);F({...f,person:'',pcs:'',status:''})}}>{reportNames[x]}</button>)}</div>)}</div>
   <div className="fields six">
   {supports.ulb&&<L label="ULB"><input list="admin-ulbs" placeholder="Type or select a ULB" value={f.ulb} onChange={e=>F({...f,ulb:e.target.value})}/><datalist id="admin-ulbs">{ulbs.map((name:string)=><option key={name} value={name}/>)}</datalist></L>}
@@ -148,7 +148,7 @@ export function DashboardMetrics({go,range,next,version}:any){
  if(err||!d)return <>{next(null)}<section className="panel wb-section financeOverview">{header}
   {err?<><ErrorText e={err}/><Reload load={reload}/></>:<p role="status">Loading metrics…</p>}</section></>;
  const target:any={documents:'Document inbox',unverified_expenses:'Expenses',pending_wage:'Wages',pending_pcs:'Approvals',pending_sign:'Approvals',approved_payable:'Payments',paid:'Payments',advances:'Advances',overdue:'Advances',unallocated:'Reconciliation',sync_failures:'Integrations'};
- const hint:any={documents:'Files to check in the Document inbox',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
+ const hint:any={documents:'Files to check under Uploaded files',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
  const exTarget=(l:string)=>String(l||'').startsWith('wage_comparison')?'Wages':String(l||'').startsWith('payment')?'Advances':'Approvals';
  const balances=d.metrics.filter(m=>m.kind==='money');
  const queue=d.metrics.filter(m=>m.kind!=='money');

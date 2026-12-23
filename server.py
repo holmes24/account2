@@ -85,7 +85,7 @@ def session(req:Request):
     with connect() as db: setup=db.execute("SELECT count(*) FROM account").fetchone()[0]==0
     try: who=user(req)
     except HTTPException: who=None
-    return dict(setup=setup,user=who)
+    return dict(setup=setup,user=who,demo=os.environ.get("FIELDLEDGER_DEMO")=="1")
 
 from extensions import build_router
 app.include_router(build_router(user))
@@ -96,6 +96,8 @@ app.include_router(build_registers_router(user))
 from field_routes import build_router as build_links_router, build_public_router
 app.include_router(build_links_router(user))
 app.include_router(build_public_router())
+from weekly_fooding import build_router as build_fooding_router
+app.include_router(build_fooding_router(user))
 from v2_api import build_v2_router
 app.include_router(build_v2_router(user))
 
@@ -178,7 +180,7 @@ def wages_period_register(source:str="",u=Depends(user)):
     from period_wages import read_register
     from zipfile import BadZipFile
     finance(u)
-    require(source.isdigit(),"Select an uploaded XLSX workbook in Document inbox.")
+    require(source.isdigit(),"Choose an Excel file from Uploaded files.")
     with connect() as db: item=allow_doc(db,u,int(source))
     require(item["name"].lower().endswith(".xlsx"),"Select an XLSX workbook.")
     path=DATA/"files"/item["digest"]

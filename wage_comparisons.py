@@ -222,7 +222,7 @@ def compute(db, p, *, historical=False):
                 names = {norm(i["actual_name"]) for i in identity}
                 staff_names = re.split(r"\s*&\s*|\s+[x×]\s+", actual, flags=re.I)
                 if norm(actual) not in names and not all(norm(n) in names for n in staff_names):
-                    issues.append(f"Identity not confirmed: Scanify ID {qr} belongs to {scanify_name}; field sheet names {actual}. Confirm the mapping in Scanify Data.")
+                    issues.append(f"Identity not confirmed: Scanify ID {qr} belongs to {scanify_name}; field sheet names {actual}. Confirm the link under Scanify counts.")
         else:
             if qr is not None:
                 require(qr not in seen_ids, f"Row {pos}: Scanify ID {qr} is already used on another row.")
@@ -410,7 +410,7 @@ def create(db, u, p):
                  pcs=pcs, note=clean(p.get("note"), 1000), author=u["id"], created=stamp, modified=stamp, **_header(result))
     _store(db, cid, result)
     audit(db, u["id"], "Saved wage comparison", "wage_comparison", cid,
-          f"{result['ulb']} {result['period_from']}..{result['period_to']} · {len(result['lines'])} rows · Rs.{result['total']}")
+          f"{result['ulb']} {result['period_from']}..{result['period_to']} · {len(result['lines'])} row{'' if len(result['lines']) == 1 else 's'} · Rs.{result['total']}")
     return cid
 
 

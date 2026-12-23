@@ -166,6 +166,8 @@ def sync_all(db):
             db.execute("UPDATE fs_supervisor SET code=? WHERE id=?", (f"FS-{sid:04d}", sid))
     for r in rows(db, "SELECT id FROM fs_pc"):
         _sync_pc(db, r["id"])
+    # A person can have a coordinator that was never typed on their supervisor record. Keep it, so a restart does not clear it.
+    db.execute("UPDATE fs_supervisor SET pc=(SELECT c.id FROM person p JOIN fs_pc c ON c.person=p.pcs WHERE p.id=fs_supervisor.person) WHERE pc IS NULL AND person IS NOT NULL")
     for r in rows(db, "SELECT id FROM fs_supervisor"):
         _sync_sup(db, r["id"])
 
@@ -821,7 +823,7 @@ def checks(db, s):
             provisional = provisional or bool(r.get("provisional"))
             issues = [_plain(i) for i in r["issues"] if not i.startswith("Supporting bill") and not i.startswith("No confirmed")]
             if r["rule"] and not r.get("policy"):
-                issues.append(f"No {category.lower()} rule set up yet in Rate master, so this was not checked.")
+                issues.append(f"No {category.lower()} limit set yet under Expense limits, so this was not checked.")
             if code == "petrol_per_km" and d.get("km") and d.get("tracko_km") and Decimal(d["km"]) != Decimal(d["tracko_km"]):
                 gap = Decimal(d["km"]) - Decimal(d["tracko_km"])
                 issues.append(f"Supervisor wrote {d['km']} km, Tracko shows {d['tracko_km']} km (difference {fmt(gap)} km)."
@@ -829,7 +831,7 @@ def checks(db, s):
             elif code == "petrol_per_km" and d.get("pay_km"):
                 issues.append(f"Paid on {d['pay_km']} km as instructed: {d.get('km_note', '')}.")
             if code == "petrol_per_km" and not pay_km:
-                issues = ["Km not entered, so petrol can't be checked against the per-km rate. Press “Correct this sheet” and type the km in the Km box under the Petrol amount."]
+                issues = ["Km not entered, so petrol can't be checked against the per-km rate. Type the km in the Km box under the Petrol amount."]
             if code == "auto_band_chart" and "qr" not in mode:
                 issues.append(_plain("QR payment is preferred for auto charges."))
             if code == "room_accessory" and r.get("policy"):
@@ -929,7 +931,9 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
         x["open_uploads"] = db.execute("SELECT count(*) FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status='Open'",
                                        (x["supervisor"], x["period_start"], x["period_end"])).fetchone()[0]
     if page is not None:
-        return dict(items=out, count=count, page=page)
+        # Say so when the list is empty only because of the dates chosen.
+        others = 0 if count or not (start or end) else listing(db, u, search, pc, supervisor, ulb, page=0, archived=archived)["count"]
+        return dict(items=out, count=count, page=page, any_dates=others)
     return out
 
 

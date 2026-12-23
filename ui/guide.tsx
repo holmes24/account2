@@ -44,7 +44,7 @@ const WORDS=[
  ['Field supervisor (FS)','Works in the field and claims expenses. Each gets a fixed code such as FS-0001.'],
  ['Signatory','The person who approves sheets and payments.'],
  ['Settlement','The final payable on an expense sheet after cuts, advances and company-paid amounts.'],
- ['Expense limits (Rate master)','The expense limits used to flag lines. Flags never change an amount by themselves.'],
+ ['Expense limits','The expense limits used to flag lines. Flags never change an amount by themselves.'],
  ['Scanify','The scanning app the plate counts and FE work come from.'],
 ];
 // How to record each way a supervisor's expense gets paid. Shown on the Help page.

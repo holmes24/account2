@@ -217,6 +217,23 @@ def build_router(user):
         with transaction() as db:
             return fl.change_link(db, u, sid, p.get("action"))
 
+    @r.get("/supervisor-submissions/photo-sheet/{bid}")
+    def read_photo(bid: int, again: bool = False, u=Depends(user)):
+        return fl.read_photo_sheet(u, bid, again)
+
+    @r.post("/supervisor-submissions/paper-expense")
+    async def office_paper(supervisor: int = Form(...), period_start: str = Form(...), period_end: str = Form(...), file: UploadFile = File(...), u=Depends(user)):
+        """Accounts add the photo of a hand-filled sheet that came on WhatsApp or on paper."""
+        se.writer(u)
+        name, raw = await run_in_threadpool(fl.photo, file.filename, await file.read(fl.MAX_PHOTO + 1))
+        require(not name.endswith(".pdf"), "Upload a photo of the sheet (JPG or PNG).")
+
+        def go():
+            with transaction() as db:
+                sup = se._supervisor(db, supervisor)
+                return fl.send_paper(db, u, sup, dict(kind="expense", period_start=period_start, period_end=period_end), name, raw)
+        return await run_in_threadpool(go)
+
     @r.post("/supervisor-submissions/photo-sheet/{bid}")
     def review_photo(bid: int, p: dict, u=Depends(user)):
         with transaction() as db:

@@ -144,3 +144,4 @@ main>h2:first-child,main>p:first-child{margin-top:4px}
 .upload-list,.sheet .list{max-height:40vh;overflow:auto}
 .upload-list b{overflow-wrap:anywhere}
 .team{scroll-margin:80px}
+.callout.filled{background:#e3f4ec;border-color:#b9dfcd;color:#12463a}

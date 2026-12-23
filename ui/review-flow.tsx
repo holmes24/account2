@@ -154,11 +154,11 @@ export function NoticeBell({user,open}:any){
  if(!d)return null;
  const n=d.count;
  return <><button className={'soft small rv-bell'+(n?' hot':'')} onClick={()=>{load();S(true)}} title="Notices: remarks and sheets waiting"><Bell size={15}/>{n>0?`${n} notice${n===1?'':'s'}`:'Notices'}</button>
-  {show&&<Modal wide title="Notices" sub="Open remarks on sheets, sheets waiting for you, and checks taking longer than 3 working days (Sundays and holidays are not counted)." onClose={()=>S(false)}>
-   <div className="pad">{d.items.length?d.items.map((i:any,k:number)=><button key={k} className={'rv-notice '+i.type+(i.mine?' mine':'')} onClick={()=>{S(false);open(i.entity,i.id)}}>
+  {show&&<Modal wide title="Notices" sub="Coordinators’ fooding decisions, open remarks on sheets, sheets waiting for you, and checks taking longer than 3 working days (Sundays and holidays are not counted)." onClose={()=>S(false)}>
+   <div className="pad">{d.items.length?d.items.map((i:any,k:number)=><button key={k} className={'rv-notice '+i.type+(i.mine?' mine':'')} onClick={async()=>{S(false);if(i.notice)await api(`weekly-fooding/notices/${i.notice}/seen`,{}).catch(()=>{});open(i.entity,i.id);load()}}>
     {i.type==='remark'?<MessageSquareWarning size={17}/>:<Bell size={17}/>}
     <span><b>{i.title}</b> <span className="muted small">{period(i)}</span><br/>
-     {i.type==='remark'?<><span className={'pill '+(KIND_TONE[i.kind]||'grey')}>{i.kind}</span> {i.row_ref?<b>{i.row_ref}: </b>:null}{i.text} <span className="muted small">— {i.by_name}, {when(i.at)}</span>{i.reply&&<><br/><span className="small">Answer: {i.reply}</span></>}{i.action&&<><br/><b className="small">{i.action}</b></>}</>
+     {i.type==='fooding'?<><span className={'pill '+(i.kind==='On hold'?'red':i.kind==='Approved'?'good':'blue')}>{i.kind}</span> {i.text}{i.note&&<><br/><span className="small">“{i.note}”</span></>}{i.at&&<span className="muted small"> {when(i.at)}</span>}</>:i.type==='remark'?<><span className={'pill '+(KIND_TONE[i.kind]||'grey')}>{i.kind}</span> {i.row_ref?<b>{i.row_ref}: </b>:null}{i.text} <span className="muted small">— {i.by_name}, {when(i.at)}</span>{i.reply&&<><br/><span className="small">Answer: {i.reply}</span></>}{i.action&&<><br/><b className="small">{i.action}</b></>}</>
       :<>{i.stage==='Not sent for checking'?'Received but not sent for checking':`Waiting for ${i.stage.toLowerCase()}`}{i.by?` (${i.by})`:''} · {i.working_days} working day{i.working_days===1?'':'s'}{i.late?<span className="pill red">Late</span>:null}{i.mine&&!i.late?<span className="pill blue">Your turn</span>:null}</>}
     </span></button>):<p className="muted">Nothing needs attention.</p>}</div>
   </Modal>}</>;

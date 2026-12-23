@@ -3,7 +3,9 @@ import {ArrowDownUp,Search,RefreshCw} from 'lucide-react';
 import {api,money} from './lib';
 
 export const ddmmyyyy=(d?:string|null)=>{if(!d)return '—';const s=String(d).slice(0,10);const m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:s};
-export const stamp=(d?:string|null)=>d?ddmmyyyy(d)+(String(d).length>10?' '+String(d).slice(11,16):''):'—';
+/** A stored time is UTC. It is always shown in Indian time, for example 16/11/2026 10:30 am. */
+export const stamp=(d?:string|null)=>{if(!d)return '—';const s=String(d);if(s.length<=10)return ddmmyyyy(s);const t=new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s)?s:s.replace(' ','T')+'Z');
+ return isNaN(t.getTime())?ddmmyyyy(s):t.toLocaleString('en-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).replace(',','')};
 export const inr=(v:any)=>v===null||v===undefined||v===''?'—':money(v);
 /** An amount that may be minus: shown in red with the sign, with an optional short note under it. */
 export const Signed=({v,note}:any)=>Number(v)<0?<b className="nowrap" style={{color:'#b42318'}}>− {inr(String(v).replace('-',''))}{note&&<small style={{fontWeight:400}}>{note}</small>}</b>:<>{inr(v)}</>;

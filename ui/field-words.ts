@@ -46,6 +46,8 @@ export const WORDS:Record<string,[string,string]>={
  who_paid:['Who paid?','किसने दिया?'], me:['I paid','मैंने दिया'], company:['Company QR','कंपनी QR'],
  bill:['Bill','बिल'], bill_photo:['Add bill photo','बिल की फ़ोटो जोड़ें'], bill_later:['Will send later','बाद में दूँगा'], bill_none:['No bill','बिल नहीं है'],
  save:['Save','सेव करें'], save_more:['Save and add another','सेव करके एक और जोड़ें'], remove:['Remove','हटाएँ'],
+ bill_with:['Accounts already have the bill','बिल अकाउंट्स के पास है'], filled:['already filled in.','पहले से भरे हैं।'],
+ filled_help:['These came from the bills and QRs you sent. Check each one, correct it if wrong, and add what is missing. Then press “Check and send”.','ये आपके भेजे बिल और QR से आए हैं। हर एक देखें, गलत हो तो सुधारें, जो बाकी है वह जोड़ें। फिर “देखकर भेजें” दबाएँ।'],
  need_cat:['Choose what it was for.','किस चीज़ का खर्च है यह चुनें।'], need_amt:['Enter the amount.','रकम लिखें।'], need_day:['Choose the day.','दिन चुनें।'],
  note:['Note for Accounts (optional)','अकाउंट्स के लिए नोट (ज़रूरी नहीं)'],
  send:['Send to Accounts','अकाउंट्स को भेजें'], sending:['Sending…','भेज रहे हैं…'],

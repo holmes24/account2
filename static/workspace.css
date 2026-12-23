@@ -159,3 +159,20 @@
  .compareStats{gap:8px}
  .compareStats>div{padding:14px}
 }
+/* Weekly fooding */
+.wf-week{margin-bottom:8px;align-items:center}.wf-week select{padding:8px 10px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;font:inherit;font-size:.85rem}
+.wf-kpis{padding:6px 0 12px}
+.wf-bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:9px 12px;margin:0 0 10px;border:1px solid #cfe3df;border-radius:8px;background:#f2f9f8;font-size:.84rem}
+.wf-all{display:inline-flex;gap:6px;align-items:center;font-size:.82rem;cursor:pointer}
+.wf-ask{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:12px;margin:0 0 12px;border:1px solid #f3dca5;border-radius:8px;background:#fffaf0}.wf-ask>.field{flex:1;min-width:260px}
+.wf-staff{display:block;background:#f8fafc;border-color:#d8e2ea}.wf-staff h3{margin:0 0 10px}
+.wf-meals{display:grid;gap:1px;white-space:nowrap;font-size:.78rem}.wf-meals i{display:inline-block;min-width:58px;font-style:normal;color:#526072}
+.wf-cut{display:block;color:#9f1c12;font-weight:600}.wf-cut small{max-width:210px;font-weight:400;color:#526072}
+.wf-edit{margin-bottom:14px;width:100%}.wf-edit input:not([type=checkbox]){width:90px;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font:inherit}.wf-edit input[type=checkbox],.wf-bar input,table.dt input[type=checkbox]{width:18px;height:18px}
+.wf-pay{padding:10px 0;border-bottom:1px solid #eef2f6}.wf-pay small{display:block}.wf-pay input{min-width:260px;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font:inherit}
+.demo-label{background:#ffe08a;color:#5c4300;border:1px solid #e0b93c;border-radius:6px;padding:4px 10px;font-size:.8rem;white-space:nowrap}
+/* Paper sheet beside its lines */
+.photosheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px;padding:14px 18px}.ps-scroll{overflow:auto;height:66vh;margin-top:8px;border:1px solid #d8e2ea;border-radius:8px;background:#eef2f6}.ps-scroll img{display:block;transform-origin:center}
+.ps-lines input,.ps-lines select{padding:6px 7px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;font-size:.82rem;background:#fff}.ps-lines input[type=date]{width:128px}.ps-lines input:not([type=date]){width:84px}.ps-lines select{max-width:150px}.ps-lines .ps-empty{border-color:#e0a526;background:#fff8e6}
+@media(max-width:1000px){.photosheet{grid-template-columns:1fr}.ps-scroll{height:42vh}}
+.checkbox-list ul{margin:6px 0;padding-left:20px}.checkbox-list li{margin:3px 0}

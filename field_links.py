@@ -50,7 +50,7 @@ DAILY_FILES = 250
 TYPES = ("h", "s", "l", "d")
 KINDS = {"expense": "expense sheet", "wage": "wage sheet"}
 PAID_BY = {"me": "", "company": se.COMPANY_QR}
-BILLS = {"photo", "later", "none", ""}
+BILLS = {"photo", "later", "none", "with", ""}  # with: Accounts already have this bill
 STARTED = "Accounts have already started on this sheet. Call them if something must be changed."
 FINISHED = "Accounts have already finished the sheet for these dates. Call them if an expense is missing."
 
@@ -221,7 +221,9 @@ def _shape(kind, data, start, end):
     if kind == "expense":
         entries = data.get("entries") or []
         require(isinstance(entries, list) and len(entries) <= 300, "A sheet can have up to 300 expenses.")
-        out["entries"] = []
+        seen = data.get("seen") or []
+        require(isinstance(seen, list) and len(seen) <= 1000, bad)
+        out.update(entries=[], seen=[_text(x, 40) for x in seen])
         for x in entries:
             require(isinstance(x, dict), bad)
             photos = x.get("photos") or []
@@ -270,6 +272,42 @@ def _dates(kind, p, db, sup):
     return start, end
 
 
+def recorded(db, sup, start, end):
+    """Expenses Accounts already have for these dates, from bills, QR payments and typed entries. Finished sheets stay out."""
+    sheet = se._find_sheet(db, sup["id"], start, end)
+    out = []
+    for x in se._period_records(db, sup["id"], (start, end), sheet["id"] if sheet else None):
+        if x.get("protected") or not start <= x["date"] <= end or Decimal(x["amount"]) <= 0:
+            continue
+        details = x["details"]
+        company = se.company_paid(x["payment_mode"]) or bool((details.get("category_qr") or {}).get(x["category"]))
+        has_bill = db.execute("SELECT 1 FROM fs_bill WHERE line=? AND status='Added' LIMIT 1", (x["line"],)).fetchone()
+        out.append(dict(id=f"rec-{x['line']}-{se.CATEGORIES.index(x['category'])}", date=x["date"], category=x["category"], amount=x["amount"],
+                        description=x["description"], km=str(details.get("km") or ""), paid="company" if company else "me",
+                        bill="later" if details.get("bill_pending") else "with" if has_bill else "", photos=[]))
+    return out
+
+
+def fill_recorded(db, sup, f):
+    """Put what Accounts already have on the supervisor's sheet, each expense once. One the supervisor removed does not come back."""
+    data = f["data"]
+    seen = set(data.get("seen") or [])
+    fresh = [x for x in recorded(db, sup, f["period_start"], f["period_end"]) if x["id"] not in seen]
+    if not fresh:
+        return
+    # An expense the supervisor already typed is the same one, not a second one.
+    typed = [[x["date"], x["category"], x["amount"]] for x in data["entries"] if not x["id"].startswith("rec-")]
+    for x in fresh:
+        data["seen"] = [*(data.get("seen") or []), x["id"]]
+        same_one = next((k for k in typed if k[:2] == [x["date"], x["category"]] and re.fullmatch(r"\d+(\.\d+)?", k[2]) and Decimal(k[2]) == Decimal(x["amount"])), None)
+        if same_one:
+            typed.remove(same_one)
+        elif len(data["entries"]) < 300:
+            data["entries"].append(x)
+    f["data"] = _shape("expense", data, f["period_start"], f["period_end"])
+    db.execute("UPDATE fs_form SET data=?,modified=? WHERE id=?", (json.dumps(f["data"], ensure_ascii=False), now(), f["id"]))
+
+
 def start_form(db, u, sup, p):
     """Open the sheet for these dates, continuing one already started."""
     kind = p.get("kind")
@@ -294,11 +332,15 @@ def start_form(db, u, sup, p):
             data = dict(split=old["split"], rate=old["rate"], teams=[dict(id=t["id"], names=t["names"]) for t in old["teams"] if any(t["names"])])
     fid = insert(db, "fs_form", supervisor=sup["id"], kind=kind, period_start=start, period_end=end, ulb=ulb,
                  data=json.dumps(_shape(kind, data, start, end), ensure_ascii=False), created=now(), modified=now())
+    if kind == "expense":
+        fill_recorded(db, sup, _form(db, sup, fid))
     return dict(id=fid, existing=False)
 
 
 def get_form(db, u, sup, fid):
     f = _form(db, sup, fid)
+    if f["kind"] == "expense" and f["source"] == "form" and f["status"] == "Draft":
+        fill_recorded(db, sup, f)
     return dict(id=f["id"], kind=f["kind"], source=f["source"], period_start=f["period_start"], period_end=f["period_end"], ulb=f["ulb"],
                 data=f["data"], version=f["version"], sent=f["sent"], note=f["note"], editing=f["status"] == "Draft",
                 can_change=_changeable(db, f), state=state(db, f), **summary(f),
@@ -451,7 +493,7 @@ def _send_expense(db, u, sup, f):
     entries = _checked_entries(f)
     _sheet_open(db, sup, f["period_start"], f["period_end"])
     photos = {p["id"]: p for p in rows(db, "SELECT * FROM fs_form_photo WHERE form=?", (f["id"],))}
-    words = {"photo": "Photo sent", "later": "Will come later", "none": "No bill", "": ""}
+    words = {"photo": "Photo sent", "later": "Will come later", "none": "No bill", "with": "Accounts have it", "": ""}
     body, items = [], []
     for x in entries:
         own = [photos[i] for i in x["photos"] if i in photos]
@@ -534,6 +576,43 @@ def scan_rows(text, start, end):
         if when and start <= when <= end and category:
             suggestions.append(dict(date=when, category=category, amount=match[3]))
     return suggestions[:300]
+
+
+def photo_sheet(db, u, bid):
+    """What Accounts need to check a photo of a paper sheet: the lines read so far and our own record of the same dates."""
+    se.reader(u)
+    bill = one(db, "SELECT * FROM fs_bill WHERE id=?", (bid,))
+    g = json.loads(bill["guess"])
+    require(g.get("sheet_form"), "This photo is not a whole expense sheet.")
+    sup = se._supervisor(db, bill["supervisor"])
+    start, end = g["period_start"], g["period_end"]
+    sheet = se._find_sheet(db, sup["id"], start, end)
+    ours = {}
+    for x in se._period_records(db, sup["id"], (start, end), sheet["id"] if sheet else None):
+        if start <= x["date"] <= end:
+            k = (x["date"], x["category"])
+            ours[k] = ours.get(k, Decimal(0)) + Decimal(x["amount"])
+    return dict(rows=g.get("rows") or [], read=bool(g.get("read")), notes=g.get("notes") or [], start=start, end=end, name=sup["name"], file=bill["name"],
+                recorded=[dict(date=d, category=c, amount=fmt(v)) for (d, c), v in sorted(ours.items())]), DATA / "files" / bill["digest"]
+
+
+def read_photo_sheet(u, bid, again=False):
+    """Read the handwriting once and keep the result. The slow part runs without holding the database."""
+    from database import connect, transaction
+    import sheet_reader
+    with connect() as db:
+        out, path = photo_sheet(db, u, bid)
+    if out["read"] and not again:
+        return out
+    try:
+        found = sheet_reader.read(path.read_bytes(), out["start"], out["end"])
+        rows_, notes = [dict(x, amount=x["amount"]) for x in found["rows"]], found["notes"]
+    except ValueError as e:
+        rows_, notes = out["rows"], [str(e)]
+    with transaction() as db:
+        db.execute("UPDATE fs_bill SET guess=json_set(guess,'$.rows',json(?),'$.notes',json(?),'$.read',1) WHERE id=? AND status='To check'",
+                   (json.dumps(rows_), json.dumps(notes), bid))
+    return dict(out, rows=rows_, notes=notes, read=True)
 
 
 def review_photo(db, u, bid, payload):

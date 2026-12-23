@@ -142,7 +142,7 @@ def payables(db, u, ulb="", person=""):
 # ---------------------------------------------------------------------------
 
 def recorded_payments(db, start, end, ulb):
-    """Same four registers for dashboard and drill-down. Keep amounts as decimal text."""
+    """Same five registers for dashboard and drill-down. Keep amounts as decimal text."""
     return rows(db, """
         SELECT * FROM (
             SELECT p.date, 'Payment register' source, 'P-' || p.id record, e.name payee,
@@ -160,6 +160,9 @@ def recorded_payments(db, start, end, ulb):
             UNION ALL
             SELECT paid_on, 'Back-dated plates', 'BP-' || id, worker, ulb, 'Wages', reference, amount
             FROM backdated_plates WHERE status='Paid'
+            UNION ALL
+            SELECT w.paid_on, 'Weekly fooding', 'WF-' || i.id || '/' || w.id, s.name, i.ulb, 'Fooding advance', w.utr, w.amount
+            FROM fooding_payment w JOIN fooding_item i ON i.id=w.item JOIN fooding_staff s ON s.id=i.staff WHERE w.reversed IS NULL
         ) WHERE (:ulb='' OR ulb=:ulb) AND (:start='' OR date>=:start) AND (:end='' OR date<=:end)
         ORDER BY date DESC, source, record
     """, dict(ulb=ulb, start=start, end=end))
@@ -205,6 +208,10 @@ def open_balances(db, start="", end="", ulb=""):
                          FROM fs_expense_sheet WHERE status='Approved'"""):
         add(f"FS-{e['id']:05d}", "Supervisor expenses", e["name"], e["ulb"], e["period_start"], e["period_end"],
             e["approved_amount"] or 0, paid.get(e["id"], 0))
+    import weekly_fooding as wf
+    for x in rows(db, wf.ITEM_SQL + " WHERE i.stage='Approved' AND i.cancelled=0 AND i.hold=0 AND p.id IS NULL"):
+        if wf.status(x) == "Approved for payment":
+            add(f"WF-{x['id']:05d}", "Weekly fooding", x["name"], x["ulb"], x["week_start"], x["week_end"], x["payable"], 0)
     return sorted(result, key=lambda r: (r["end"], r["record"]))
 
 
@@ -262,10 +269,12 @@ def dashboard(db, u, start="", end="", ulb=""):
     unverified = [c for c in claims if c["kind"] == "Expenses" and c["stage"] in {"Submitted", "On hold"}]
     comparisons = [c for c in rows(db, "SELECT * FROM wage_comparison") if (not ulb or c["ulb"] == ulb) and _in(c["period_to"], start, None) and _in(c["period_from"], None, end)]
     rosters = rows(db, "SELECT * FROM fooding_roster WHERE status IN ('Pending coordinator review','Coordinator confirmed')")
-    pending_pcs = sum(1 for c in comparisons if c["status"] == "Submitted" and c["pcs"]) + sum(1 for r in rosters if r["status"] == "Pending coordinator review")
+    import weekly_fooding as wf
+    weekly = [wf.status(x) for x in rows(db, wf.ITEM_SQL) if (not ulb or x["ulb"] == ulb) and _in(x["week_end"], start, None) and _in(x["week_start"], None, end)]
+    pending_pcs = weekly.count("With coordinator") + sum(1 for c in comparisons if c["status"] == "Submitted" and c["pcs"]) + sum(1 for r in rosters if r["status"] == "Pending coordinator review")
     pending_sign = (sum(1 for c in comparisons if (c["status"] == "Coordinator confirmed") or (c["status"] == "Submitted" and not c["pcs"]))
                     + sum(1 for r in rosters if r["status"] == "Coordinator confirmed") + len(by_stage.get("Verified", []))
-                    + db.execute("SELECT count(*) FROM deduction WHERE status='Proposed'").fetchone()[0] + fs_waiting)
+                    + db.execute("SELECT count(*) FROM deduction WHERE status='Proposed'").fetchone()[0] + fs_waiting + weekly.count("Coordinator approved"))
     sync_failures = db.execute("SELECT count(*) FROM scanify_job AS job WHERE status IN ('Failed','Partially failed') AND id>(SELECT coalesce(max(id),0) FROM scanify_job WHERE status='Succeeded' AND kind=job.kind)").fetchone()[0]
     week = {}
     for p in pay:
@@ -438,8 +447,16 @@ def report(db, u, name, f):
                 continue
             days = json.loads(r["payload"])["days"]
             counts = [sum(d[m] for d in days) for m in ("breakfast", "lunch", "dinner")]
-            out.append([r["week_start"], r["week_end"], r["employee"], r["ulb"], r["coordinator"] or "", *counts, r["gross"], r["adjustment"], r["payable"], r["status"]])
-        return "Weekly fooding roster report", ["Week start", "Week end", "Worker", "ULB", "Coordinator", "Breakfasts", "Lunches", "Dinners", "Gross", "Prior-week adjustment", "Proposed amount", "Status (not payment)"], out
+            out.append([r["week_start"], r["week_end"], r["employee"], r["ulb"], r["coordinator"] or "", *counts, r["gross"], r["adjustment"], r["payable"], r["status"], "", ""])
+        import weekly_fooding as wf
+        for x in rows(db, wf.ITEM_SQL + " ORDER BY i.week_start,s.name COLLATE NOCASE"):
+            state = wf.status(x)
+            if f["person"] or (f["ulb"] and x["ulb"] != f["ulb"]) or (f["pcs"] and str(x["pcs"]) != f["pcs"]) or (f["status"] and state != f["status"]) or not _in(x["week_start"], f["start"], f["end"]):
+                continue
+            out.append([x["week_start"], x["week_end"], x["name"], x["ulb"], x["pcs_name"], x["breakfast_days"], x["lunch_days"], x["dinner_days"], x["gross"],
+                        fmt(wf.dec(x["leave_cut"]) + wf.dec(x["other_cut"])), x["payable"], state, x["paid_on"] or "", x["utr"] or ""])
+        out.sort(key=lambda r: (r[0], r[2].casefold()))
+        return "Weekly fooding roster report", ["Week start", "Week end", "Worker", "ULB", "Coordinator", "Breakfasts", "Lunches", "Dinners", "Week total", "Less leave and other", "Payable", "Status", "Paid on", "UTR / reference"], out
     if name in {"advance-register", "outstanding-advances"}:
         reg = advance_register(db, u, f["start"], f["end"], f["ulb"], f["person"])
         data = reg["advances"] if name == "advance-register" else [a for a in reg["advances"] if Decimal(a["outstanding"]) > 0]

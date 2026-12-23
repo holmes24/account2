@@ -17,7 +17,7 @@ export function SupervisorLinks({close}:any){
  const act=async(r:any,action:string)=>{const x=await api('supervisor-links/'+r.supervisor,{action});await load();return x.path};
  const words=(r:any)=>`Namaste ${r.name}, this is your private FieldLedger link for expense sheets, wage sheets, bills and payment QR. Please do not share it.\n${full(r.path)}`;
  const phone=(r:any)=>{const n=String(r.phone||'').replace(/\D/g,'');return n.length===10?'91'+n:n.length>10?n:''};
- return <Modal title="Supervisor links" sub="Each field supervisor gets one private link. It opens on their phone without a login. They can only send their own sheets, bills and QRs, and see what happened to them." onClose={close} wide>
+ return <Modal title="Supervisor links" sub="Each field supervisor gets one private link. It opens on their phone without a login. The expense sheet opens already filled with the bills and QRs recorded for that cycle; they correct it, add what is missing and send it." onClose={close} wide>
   <div className="pad">
    <ErrorText e={err}/>
    {d&&(d.address?<p className="muted small">Links open from any phone at <b>{d.address}</b>. This computer, FieldLedger and the “Start supervisor links” window must be running. <button className="textbtn small" onClick={()=>{W(d.address);E(true)}}>Change address</button></p>
@@ -39,8 +39,8 @@ export function SupervisorLinks({close}:any){
     {key:'state',label:'Link',render:(r:any)=><><span className={'pill '+(r.state==='On'?'good':'grey')}>{r.state==='On'?'Working':r.state==='Off'?'Turned off':'Not made yet'}</span>{r.state==='On'&&<small>{r.last_opened?'Last opened '+stamp(r.last_opened):'Not opened yet'}</small>}</>},
     {key:'sent',label:'Sheets sent',num:true},{key:'unsent',label:'Being filled',num:true},
     {key:'go',label:'',render:(r:any)=>r.state==='On'?<span className="row gap wrap"><button className="primary small" onClick={()=>copy(r,r.path)}><Copy size={13}/>Copy link</button>
-      <button className="soft small" onClick={()=>copy(r,r.path+'#/new/wage')}>Copy wages</button>
-      <button className="soft small" onClick={()=>copy(r,r.path+'#/new/expense')}>Copy expenses</button>
+      <button className="soft small" onClick={()=>copy(r,r.path+'#/new/wage')}>Copy wage sheet</button>
+      <button className="soft small" onClick={()=>copy(r,r.path+'#/new/expense')} title="The sheet opens already filled with the bills and QRs recorded for the cycle">Copy expense sheet</button>
       <button className="soft small" onClick={()=>{choose(r);M('');setTimeout(()=>document.getElementById('wa-setup')?.scrollIntoView({block:'center'}),60)}}>WhatsApp setup {r.whatsapp?'✓':''}</button>
       {d.address&&<a className="soft small" target="_blank" rel="noopener noreferrer" href={`https://wa.me/${phone(r)}?text=${encodeURIComponent(words(r))}`}><MessageCircle size={13}/>WhatsApp</a>}
       <a className="soft small" target="_blank" rel="noopener" href={r.path}><ExternalLink size={13}/>Open</a>

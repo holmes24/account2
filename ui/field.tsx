@@ -254,7 +254,8 @@ function Sheet({id,sub,arg,h}:any){
   return <Entry today={arg==='today'} key={arg} f={f} h={h} entry={entry} addPhoto={s.addPhoto} remove={()=>{s.change({data:{entries:s.current().data.entries.filter((e:any)=>e.id!==arg)}});history.back()}}
    commit={(made:any[])=>{const list=s.current().data.entries;s.change({data:{entries:entry?list.flatMap((e:any)=>e.id===arg?made:[e]):[...list,...made]}})}}/>;
  }
- const noBill=x?f.data.entries.filter((e:any)=>!e.photos.length&&e.paid!=='company').length:0;
+ const noBill=x?f.data.entries.filter((e:any)=>!e.photos.length&&e.bill!=='with'&&e.paid!=='company').length:0;
+ const filled=x?f.data.entries.filter((e:any)=>String(e.id).startsWith('rec-')).length:0;
  const empty=x?!f.data.entries.length:!f.data.teams.length;
  const foot=f.editing?<><Warn>{err||(s.save==='wait'?s.err:'')}</Warn>
    {s.save==='wait'&&s.err&&<button className="btn line" onClick={()=>void s.flush().catch(()=>{})}>{t('retry')}</button>}
@@ -265,6 +266,7 @@ function Sheet({id,sub,arg,h}:any){
  function addTeam(){const id=uid();s.change({data:{teams:[...s.current().data.teams,{id,names:[''],days:{},note:''}]}});setTimeout(()=>{const el=document.getElementById('n-'+id);el?.scrollIntoView({block:'center'});el?.focus()},60)}
  return <Screen title={title} sub={under} right={f.editing?<Saved s={s.save}/>:<span className={'pill '+TONE[f.state.key]}>{t('s_'+f.state.key)}</span>} foot={foot}>
   {f.note&&<p className="callout"><b>{t('correct')}</b> {f.note}</p>}
+  {f.editing&&filled>0&&<p className="callout filled"><b>{filled} {t(filled===1?'entry1':'entries')} {t('filled')}</b> {t('filled_help')}</p>}
   {x?<>{f.editing&&<Ledger f={f} h={h} change={s.change}/>}{!empty&&<Entries f={f} h={h} id={id}/>}</>:<Teams f={f} today={h.today} change={s.change}/>}
   {(f.editing||f.data.note)&&!empty&&<label className="f mt">{t('note')}<textarea rows={2} maxLength={500} readOnly={!f.editing} value={f.data.note||''} onChange={e=>s.change({data:{note:e.target.value}})}/></label>}
   {f.editing&&!f.sent&&<button className="btn plain danger" onClick={async()=>{if(!confirm(t('del_sure')))return;try{s.current().editing=false;await api(`forms/${id}/delete`,{});store.set('fl-form-'+token.slice(0,8)+'-'+id,null);replace('/')}catch(e){s.current().editing=true;E(say(e))}}}><Trash2 size={17}/>{t('del_sheet')}</button>}
@@ -302,7 +304,7 @@ function Ledger({f,h,change}:any){
  const [heads]=useState<string[]>(()=>[...new Set<string>([...entries.map(x=>x.category),...(h.frequent||[]),...COMMON,...(h.categories||[]).map(x=>x.name)])].filter(c=>!h.categories||h.categories.some(x=>x.name===c)));
  const selected=heads.filter(c=>[c,label(h,c)].join(' ').toLowerCase().includes(filter.toLowerCase()));
  const items=(date:string,c:string)=>entries.filter(x=>x.date===date&&x.category===c);
- const missing=entries.filter(x=>!x.photos.length&&x.paid!=='company');
+ const missing=entries.filter(x=>!x.photos.length&&x.bill!=='with'&&x.paid!=='company');
  const open=(x:any)=>go('/form/'+f.id+'/entry/'+x.id);
  const write=(d:string,c:string,list:any[],raw:string)=>{
   const amount=money(raw),old=list[0];
@@ -336,7 +338,7 @@ function Entries({f,h,id}:any){
  if(!days.length)return <div className="blank"><ReceiptText size={34}/><p>{t('no_exp')}</p></div>;
  return <>{days.map(d=>{const list=f.data.entries.filter((e:any)=>e.date===d);return <section key={d}><h2 className="dayhead"><span>{week(d)}, {dm(d)}</span><span>{rs(sumEntries(list))}</span></h2>
   <div className="list">{list.map((e:any)=>{const Icon=ICON[e.category]||Banknote;const inner=<><span className="tile expense"><Icon size={19}/></span><span className="grow"><b>{label(h,e.category)}</b><small>{[e.description,e.km&&e.km+' km',e.paid==='company'&&t('company')].filter(Boolean).join(' · ')}</small>
-   <small className={e.photos.length?'ok':'dim'}>{e.photos.length?<><Camera size={13}/> {t('bill')}{e.photos.length>1?' × '+e.photos.length:''}</>:e.bill==='later'?t('bill_later'):e.bill==='none'?t('bill_none'):''}</small></span><b className="amt">{rs(e.amount)}</b></>;
+   <small className={e.photos.length||e.bill==='with'?'ok':'dim'}>{e.bill==='with'&&!e.photos.length?<><Check size={13}/> {t('bill_with')}</>:e.photos.length?<><Camera size={13}/> {t('bill')}{e.photos.length>1?' × '+e.photos.length:''}</>:e.bill==='later'?t('bill_later'):e.bill==='none'?t('bill_none'):''}</small></span><b className="amt">{rs(e.amount)}</b></>;
    return f.editing?<button key={e.id} className="item" onClick={()=>go(`/form/${id}/entry/${e.id}`)}>{inner}</button>:<div key={e.id} className="item">{inner}</div>})}</div></section>})}</>;
 }
 
@@ -384,7 +386,8 @@ function Entry({f,h,entry,commit,remove,addPhoto,today}:any){
   <h2>{t('bill')}</h2>{x.photos.length>0&&<div className="thumbs">{x.photos.map((p:number)=><Thumb key={p} id={p} onRemove={()=>set({photos:x.photos.filter((k:number)=>k!==p)})}/>)}</div>}
   <div className="two gap"><Pick label={t('camera')} camera busy={busy} onFiles={photos}/><Pick label={t('gallery')} icon={ImagePlus} multiple accept="image/jpeg,image/png,image/webp,.pdf" busy={busy} onFiles={photos}/></div>
   {past.length>0&&<details className="past-bills"><summary>{t('past_bills')} · {past.length}</summary>{past.map(b=><button key={b.id} className="btn line" disabled={busy} onClick={()=>reuse(b)}>{[b.name,b.date,b.amount&&rs(b.amount)].filter(Boolean).join(' · ')}</button>)}</details>}
-  {!x.photos.length&&<Seg label={t('bill')} value={x.bill} set={(bill:string)=>set({bill:x.bill===bill?'':bill})} options={[['later',t('bill_later')],['none',t('bill_none')]]}/>}
+  {x.bill==='with'&&!x.photos.length&&<p className="hint"><Check size={14}/> {t('bill_with')}</p>}
+  {!x.photos.length&&x.bill!=='with'&&<Seg label={t('bill')} value={x.bill} set={(bill:string)=>set({bill:x.bill===bill?'':bill})} options={[['later',t('bill_later')],['none',t('bill_none')]]}/>}
   <h2>{t('who_paid')}</h2><Seg label={t('who_paid')} value={x.paid} set={(paid:string)=>set({paid})} options={[['me',t('me')],['company',t('company')]]}/>
   {entry&&<button className="btn plain danger" onClick={remove}><Trash2 size={17}/>{t('remove')}</button>}
  </Screen>;

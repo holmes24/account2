@@ -134,6 +134,8 @@ def init():
         registers_migrate(db)
         from field_links import migrate as links_migrate
         links_migrate(db)
+        from weekly_fooding import migrate as weekly_fooding_migrate
+        weekly_fooding_migrate(db)
         db.execute("CREATE INDEX IF NOT EXISTS ix_wage_claim ON wage_comparison_payee(claim) WHERE claim IS NOT NULL")
         db.execute("CREATE INDEX IF NOT EXISTS ix_sheet_status_period ON fs_expense_sheet(status,period_end,period_start)")
         db.execute("PRAGMA user_version=8")

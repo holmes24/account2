@@ -63,7 +63,7 @@ export function Management(){
  const qs=new URLSearchParams({start:dateStr(first),end,ulb}).toString();
  return <section className="panel management">
   <h2><ArrowLeftRight size={19}/>Payment comparison</h2>
-  <p>Compare equal periods by payment date. Includes the payment register, direct wages, supervisor expenses and back-dated plates. Excludes reversals and employee-paid evidence.</p>
+  <p>Compare equal periods by payment date. Includes the payment register, direct wages, supervisor expenses, weekly fooding and back-dated plates. Excludes reversals and employee-paid evidence.</p>
   <form className="compareTools" onSubmit={e=>{e.preventDefault();U(search.trim())}}>
    <label>Period<select value={days} onChange={e=>D(Number(e.target.value))}>{[7,30,90].map(n=><option key={n} value={n}>{n} days</option>)}</select></label>
    <label>Ending on<input type="date" value={end} onChange={e=>E(e.target.value)}/></label>
