@@ -40,6 +40,8 @@ CREATE INDEX IF NOT EXISTS ix_interakt_due ON fs_interakt_job(state,due);
 CREATE TABLE IF NOT EXISTS fs_interakt_unknown(
  phone TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', first TEXT NOT NULL, last TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS fs_interakt_hint(phone TEXT PRIMARY KEY, words TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS fs_interakt_pass(
+ id INTEGER PRIMARY KEY CHECK(id=1), url TEXT NOT NULL, passed INTEGER NOT NULL DEFAULT 0, last TEXT DEFAULT '', failed INTEGER NOT NULL DEFAULT 0, problem TEXT DEFAULT '');
 """
 COLUMNS = dict(source="'WhatsApp'", kind="''", ref="0", digest="''", name="''", reply="''", replied="''")
 
@@ -81,6 +83,43 @@ def configure(db, user, value):
     tmp.replace(SECRET_FILE)
     audit(db, user["id"], "Configured Interakt webhook", "fs_link", None)
     return {"ok": True}
+
+
+def pass_address(db):
+    row = db.execute("SELECT url FROM fs_interakt_pass").fetchone()
+    return row["url"] if row else ""
+
+
+def set_pass(db, user, value):
+    """One number shared with another app, such as attendance: messages from numbers not linked here go on to that app."""
+    require(user["role"] == "Signatory", "A Signatory must set this up.")
+    url = str(value or "").strip()
+    if not url:
+        db.execute("DELETE FROM fs_interakt_pass")
+    else:
+        parts = urlsplit(url)
+        require(len(url) <= 300 and parts.scheme == "https" and parts.hostname and "." in parts.hostname and not parts.username and not parts.password,
+                "Copy the whole address from Interakt. It starts with https://")
+        require(parts.hostname != urlsplit(fl.address(db)).hostname, "This is FieldLedger's own address. Enter the other app's address.")
+        db.execute("INSERT INTO fs_interakt_pass(id,url) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET url=excluded.url,passed=0,last='',failed=0,problem=''", (url,))
+    audit(db, user["id"], "Set the app that gets other WhatsApp messages" if url else "Stopped passing on other WhatsApp messages", "fs_link", None, url)
+    return {"ok": True}
+
+
+def pass_on(url, raw, signature):
+    """Hand the untouched message to the other app, which checks the same signature itself."""
+    try:
+        with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
+            answer = client.post(url, content=raw, headers={"Content-Type": "application/json", "Interakt-Signature": signature})
+        problem = "" if answer.is_success else f"The other app answered with error {answer.status_code}."
+    except httpx.HTTPError:
+        problem = "The other app could not be reached."
+    with transaction() as db:
+        if problem:
+            db.execute("UPDATE fs_interakt_pass SET failed=failed+1,problem=?", (now() + " · " + problem,))
+        else:
+            db.execute("UPDATE fs_interakt_pass SET passed=passed+1,last=?", (now(),))
+    return not problem
 
 
 def reply_key():
@@ -165,8 +204,9 @@ def sender(db, number):
 
 
 def queue(payload):
+    """Keep a linked supervisor's message. False means it is not for FieldLedger."""
     if payload.get("type") != "message_received":
-        return
+        return False
     data = payload["data"]
     msg = data["message"]
     media = bool(msg.get("media_url")) and str(msg.get("message_content_type")).lower() in ("image", "document")
@@ -179,6 +219,8 @@ def queue(payload):
         db.execute("PRAGMA busy_timeout=900")
         db.execute("BEGIN IMMEDIATE")
         sid = sender(db, number)
+        if not sid and pass_address(db):
+            return False
         if not sid:
             # Kept so Accounts can see who wrote and link the number. The photo itself is not opened.
             who = fl._text((data["customer"].get("traits") or {}).get("name"), 80)
@@ -196,6 +238,7 @@ def queue(payload):
                 caption = hint["words"] if hint else caption
             db.execute("""INSERT OR IGNORE INTO fs_interakt_job(event,supervisor,phone,received,work_day,caption,url)
                 VALUES(?,?,?,?,?,?,?)""", (key, sid, number, now(), when.isoformat(), caption, msg["media_url"]))
+    return True
 
 
 @router.post("/interakt")
@@ -212,9 +255,16 @@ async def incoming(request: Request):
     if not hmac.compare_digest(wanted.encode(), request.headers.get("Interakt-Signature", "").encode()):
         raise HTTPException(403)
     try:
-        await run_in_threadpool(queue, json.loads(raw))
-    except (KeyError, AttributeError, ValueError, TypeError):
-        raise HTTPException(400, "Invalid Interakt event")
+        with connect() as db:
+            other = pass_address(db)
+        try:
+            ours = await run_in_threadpool(queue, json.loads(raw))
+        except (KeyError, AttributeError, ValueError, TypeError):
+            if not other:
+                raise HTTPException(400, "Invalid Interakt event")
+            ours = False
+        if other and not ours and not await run_in_threadpool(pass_on, other, bytes(raw), request.headers["Interakt-Signature"]):
+            raise HTTPException(502, "Not passed on")
     except sqlite3.OperationalError:
         raise HTTPException(503, "Please retry")
     return {"ok": True}
@@ -380,6 +430,7 @@ def inbox(db, u):
         LEFT JOIN fs_interakt_sender m ON m.supervisor=s.id LEFT JOIN fs_link l ON l.supervisor=s.id WHERE s.archived IS NULL ORDER BY s.name COLLATE NOCASE""")
     last = db.execute("SELECT max(received) FROM fs_interakt_job WHERE source='WhatsApp'").fetchone()[0]
     return dict(jobs=jobs, people=people, unknown=rows(db, "SELECT phone,name,last,messages FROM fs_interakt_unknown ORDER BY last DESC"),
+                passing=next(iter(rows(db, "SELECT url,passed,last,failed,problem FROM fs_interakt_pass")), None) if u["role"] == "Signatory" else None,
                 connected=bool(secret()), replies=bool(reply_key()), last=last, address=fl.address(db), can_set=u["role"] == "Signatory", today=fl.today().isoformat())
 
 

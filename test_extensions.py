@@ -2707,6 +2707,50 @@ class SupervisorLinks(Base):
         self.assertIn("Bill received", replies[1][1])
         self.assertIn("Accounts will check", replies[2][1])
 
+    def test_whatsapp_number_shared_with_attendance(self):
+        import hashlib
+        import hmac
+        import field_interakt as wa
+        from field_server import app as field_app
+        from unittest.mock import patch
+        sid, _, _ = self.make("Shared Number QA")
+        number, worker, url = "919999000074", "919999000075", "https://attendance.example.org/webhook/interakt"
+        self.ok(self.acct.post(f"/api/supervisor-links/interakt/{sid}", json=dict(phone=number)))
+        self.assertEqual(self.acct.post("/api/whatsapp-inbox/pass-on", json=dict(address=url)).status_code, 400)
+        for bad in ("http://attendance.example.org/x", "https://user:pw@attendance.example.org/x", "attendance"):
+            self.assertEqual(self.sig.post("/api/whatsapp-inbox/pass-on", json=dict(address=bad)).status_code, 400)
+        self.ok(self.sig.post("/api/whatsapp-inbox/pass-on", json=dict(address=url)))
+        provider, got, real, code = TestClient(field_app), [], httpx.Client, [200]
+        def client(**options):
+            def reply(request):
+                got.append((str(request.url), request.content, request.headers["interakt-signature"]))
+                return httpx.Response(code[0], json={})
+            return real(transport=httpx.MockTransport(reply))
+        def send(phone, name, kind="message_received", key=b"fixture"):
+            body = json.dumps(dict(type=kind, timestamp="2026-03-24T08:10:00", data=dict(customer=dict(channel_phone_number=phone),
+                message=dict(id=name, message_content_type="Text", message="hello")))).encode()
+            sign = "sha256=" + hmac.new(key, body, hashlib.sha256).hexdigest()
+            return provider.post("/interakt", content=body, headers={"Interakt-Signature": sign}).status_code, (url, body, sign)
+        try:
+            with patch.dict(os.environ, FIELD_INTERAKT_SECRET="fixture"), patch.object(wa.httpx, "Client", side_effect=client):
+                self.assertEqual(send(number, "shared-1")[0], 200)
+                self.assertEqual(got, [], "A linked supervisor's message stays here")
+                status, sent = send(worker, "shared-2")
+                self.assertEqual((status, got), (200, [sent]), "Passed on untouched, with its own signature")
+                self.assertEqual(send("4412", "shared-3")[0], 200)
+                self.assertEqual(send(worker, "shared-4", "message_api_sent")[0], 200)
+                self.assertEqual(send(worker, "shared-5", key=b"forged")[0], 403)
+                self.assertEqual(len(got), 3, "A forged message is never passed on")
+                code[0] = 500
+                self.assertEqual(send(worker, "shared-6")[0], 502, "Interakt must learn that it did not arrive")
+            box = self.ok(self.sig.get("/api/whatsapp-inbox"))
+            self.assertEqual((box["passing"]["passed"], box["passing"]["failed"]), (3, 1))
+            self.assertNotIn(worker, [x["phone"] for x in box["unknown"]], "Attendance staff are not listed in FieldLedger")
+            self.assertIsNone(self.ok(self.acct.get("/api/whatsapp-inbox"))["passing"])
+        finally:
+            self.ok(self.sig.post("/api/whatsapp-inbox/pass-on", json=dict(address="")))
+        self.assertIsNone(self.ok(self.sig.get("/api/whatsapp-inbox"))["passing"])
+
     def test_whatsapp_reply_is_one_short_message(self):
         import field_interakt as wa
         from unittest.mock import patch

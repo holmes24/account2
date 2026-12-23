@@ -228,6 +228,12 @@ def build_router(user):
         with transaction() as db:
             return field_interakt.set_reply_key(db, u, p.get("key"))
 
+    @r.post("/whatsapp-inbox/pass-on")
+    def whatsapp_pass_on(p: dict, u=Depends(user)):
+        import field_interakt
+        with transaction() as db:
+            return field_interakt.set_pass(db, u, p.get("address"))
+
     @r.post("/supervisor-links/address")
     def link_address(p: dict, u=Depends(user)):
         with transaction() as db:

@@ -23,7 +23,7 @@ The training workspace runs on localhost port 18786. For a local rehearsal run *
 
 Links and WhatsApp work side by side. A supervisor can use either one. Everything is on **Expenses → WhatsApp**.
 
-1. Use a WhatsApp number that is only for bills and sheets. Interakt sends every photo on a number to its webhook address, so attendance selfies on the same number would arrive here too. Interakt's incoming-message webhook needs a plan that includes it.
+1. Use a WhatsApp number that is only for bills and sheets. Interakt sends every photo on a number to its webhook address, so attendance selfies on the same number would arrive here too. If another app already uses the number, first copy its webhook address from Interakt into step 1 of **Connection**. FieldLedger then keeps messages from linked supervisors and hands every other message, unchanged and with its signature, to that app. While this is on, the other app depends on this computer. A linked supervisor's own attendance photos also stay here. Interakt's incoming-message webhook needs a plan that includes it.
 2. Run **Start supervisor links.cmd** so the field server has a public https address. Do not expose Accounts. Use a fixed address for daily work, because the free ngrok address can change.
 3. As Signatory, open **Connection**. Copy the address ending in `/interakt` into Interakt's Developer Settings, and save the same secret key in both places. The secret and the optional API key are kept in files under the workspace secrets folder; leave that folder out of transfers.
 4. The API key turns on one short reply in Hindi and English after each photo. Without it nothing is sent.

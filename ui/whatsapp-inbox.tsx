@@ -85,10 +85,15 @@ function MoveForm({job,close,done}:any){
 }
 
 function Setup({d,done}:any){
- const [secret,S]=useState(''),[key,K]=useState('');
+ const [secret,S]=useState(''),[key,K]=useState(''),[other,O]=useState('');
+ const p=d.passing;
  const ready=d.address?.startsWith('https://');
- return <Section title="Connect the company WhatsApp number" sub="Done once, with your Interakt account. Use a number that is only for bills and sheets: attendance selfies sent to the same number would arrive here too.">
+ return <Section title="Connect the company WhatsApp number" sub="Done once, with your Interakt account. A number only for bills and sheets is best. If the attendance app uses the same number, fill in step 1 first.">
   <ol className="wa-steps">
+   <li><b>Same number as another app?</b> {p?<>On. Messages from numbers that are not linked here go to <code>{p.url}</code>. Passed on: {p.passed}{p.last?`, last ${stamp(p.last)}`:''}.</>:'If Interakt already has a webhook address, for example for attendance, copy it here before you change anything in Interakt. Messages from people who are not linked here will still reach that app. This computer must stay on.'}
+    {p?.failed>0&&<Note kind="warn"><b>{p.failed} message{p.failed===1?' was':'s were'} not passed on.</b> Last: {p.problem}</Note>}
+    <div className="row gap wrap"><L label="Address now in Interakt"><input type="url" value={other} onChange={e=>O(e.target.value)} placeholder={p?'Saved. Type to replace':'https://…'}/></L>
+    <Busy label="Save address" disabled={!other.trim()} run={async()=>{await api('whatsapp-inbox/pass-on',{address:other});O('');await done('Saved. Messages from other numbers will be passed on.')}}/>{p&&<Busy cls="textbtn small" label="Stop passing on" confirm="Messages from numbers that are not linked here will no longer reach the other app. Continue?" run={async()=>{await api('whatsapp-inbox/pass-on',{address:''});await done('Stopped passing on.')}}/>}</div></li>
    <li><b>Web address.</b> {ready?<>In Interakt, open Developer Settings and put this as the webhook address: <code>{d.address}/interakt</code></>:'Run “Start supervisor links” in the FieldLedger folder first. The address to use will then show here.'}</li>
    <li><b>Secret key.</b> Type the same secret key in Interakt and here. It proves that a message really came from Interakt.
     <div className="row gap wrap"><L label="Interakt secret key"><input type="password" autoComplete="new-password" value={secret} onChange={e=>S(e.target.value)} placeholder={d.connected?'Saved. Type to replace':'At least 8 characters'}/></L>
