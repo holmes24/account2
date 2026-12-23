@@ -49,7 +49,7 @@ test('expense form keeps dates across columns and totals across heads',async({pa
   await page.getByLabel('Room accessories who paid, line 2').selectOption('Cash');
   await expect(page.getByLabel('Xerox company QR, line 2')).toHaveValue('20');
   await page.getByLabel('Room accessories amount, line 2').fill('');
-  await page.getByRole('button',{name:/^Line 1 ·/}).click();
+  await page.getByRole('group',{name:'Choose a date'}).getByRole('button').first().click();
   await expect(page.getByLabel('Train fare amount, line 1',{exact:true})).toHaveValue('120');
   await page.getByRole('button',{name:'Full sheet',exact:true}).click();
   const grid=page.getByRole('table',{name:'Expense sheet by date'});
@@ -109,6 +109,15 @@ test('the full sheet keeps one column for each date and every expense inside it'
   await page.goto('/#Expenses');
   await page.getByRole('button',{name:'All dates',exact:true}).click();
   await page.getByRole('button',{name:'One column a day',exact:true}).click();
+  // Quick entry: one button for each date, then the expenses of that date.
+  const dates=page.getByRole('group',{name:'Choose a date'}),sameDay=page.getByRole('group',{name:'Expenses of this date'});
+  await expect(dates.getByRole('button')).toHaveText([/04\/12\/2026 · ₹100/,/05\/12\/2026 · ₹410/]);
+  await expect(sameDay).toHaveCount(0);
+  await dates.getByRole('button').nth(1).click();
+  await expect(sameDay.getByRole('button')).toHaveText([/Registers · ₹260/,/^Copies · ₹120/,/More copies · ₹30/]);
+  await sameDay.getByRole('button').nth(1).click();
+  await expect(page.getByLabel('Xerox amount, line 3',{exact:true})).toHaveValue('120');
+  if(process.env.SHOTS){await dates.scrollIntoViewIfNeeded();await page.screenshot({path:process.env.SHOTS+'/quick.png'})}
   await page.getByRole('button',{name:'Full sheet',exact:true}).click();
   const grid=page.getByRole('table',{name:'Expense sheet by date'}),head=grid.locator('thead tr').first(),foot=grid.locator('tfoot');
   await expect(head.locator('input[type=date]')).toHaveCount(2);

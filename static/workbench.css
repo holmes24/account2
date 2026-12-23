@@ -365,3 +365,4 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
 .matrix-scroll .day-what{display:flex;align-items:center;gap:6px;text-align:left}
 .matrix-scroll .day-what>:first-child{flex:1}
 .matrix-scroll .day-what b{white-space:nowrap;font-size:12px}
+.day-expenses{align-items:center}.day-expenses>span{font-size:13px;color:#51626b;white-space:nowrap}

@@ -123,7 +123,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
   selectLine(lines.length);
   filter(false);search('');
   const last=lines.map(l=>l.date).sort().pop()||'';
-  let date=lines[lines.length-1]?.date||period?.[0]||'';
+  let date=(current||lines[lines.length-1])?.date||period?.[0]||'';
   if(!compact&&last){ // The full sheet has one column for each day, so a new column is the next day.
    const d=new Date(last+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);date=d.toISOString().slice(0,10);
    if(period?.[1]&&date>period[1])date='';
@@ -140,6 +140,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
  /* One column for each day. Every expense stays its own line underneath, so its bill, payment and deduction stay with it. */
  const days:any[]=[];
  lines.forEach((l:any,i:number)=>{const day=l.date&&days.find(d=>d.date===l.date);if(day)day.items.push({l,i});else days.push({key:key(l),date:l.date,items:[{l,i}]})});
+ const openDay=days.find(d=>d.items.some((x:any)=>x.i===index));
  const uses=(l:any,c:string)=>c in (l.amounts||{})||!!l.details?.cuts?.[c]||!!l.details?.category_qr?.[c]||(!KM_CATS.some(k=>l.amounts?.[k])&&c==='Auto'&&!!l.details?.km)||(c==='Room accessories'&&!!l.details?.qty);
  const hasBill=(l:any)=>!!(l.bill||l.bills?.length||l.details?.bill_received||l.details?.bill_photos?.length);
  function slots(day:any,c:string){
@@ -245,10 +246,14 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
    {(!compact||lines.length>1)&&<b>Sheet total {inr(sum(lines.map(lineTotal)))}</b>}
   </div>
   {compact?<div className="bill-entry">
-   {lines.length>1&&<div className="bill-line-tabs" role="group" aria-label="Switch expense line">
-    {lines.map((l,i)=><button type="button" key={key(l)} aria-pressed={index===i} title={l.description||undefined} onClick={()=>selectLine(i)}>
-     Line {i+1}{l.date?' · '+ddmmyyyy(l.date):''} · {inr(lineTotal(l))}
+   {lines.length>1&&<div className="bill-line-tabs" role="group" aria-label="Choose a date">
+    {days.map(day=><button type="button" key={day.key} aria-pressed={day===openDay} onClick={()=>{if(day!==openDay)selectLine(day.items[0].i)}}>
+     {day.date?ddmmyyyy(day.date):'No date'} · {inr(sum(day.items.map((x:any)=>lineTotal(x.l))))}
     </button>)}
+   </div>}
+   {openDay?.items.length>1&&<div className="bill-line-tabs day-expenses" role="group" aria-label="Expenses of this date">
+    <span>{openDay.items.length} expenses on this date:</span>
+    {openDay.items.map(({l,i}:any)=><button type="button" key={key(l)} aria-pressed={index===i} onClick={()=>selectLine(i)}>{nameOf(l,i)} · {inr(lineTotal(l))}</button>)}
    </div>}
    {current?<React.Fragment key={key(current)}>
     <div className="bill-meta">
