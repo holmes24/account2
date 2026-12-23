@@ -184,6 +184,7 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
 .matrix-scroll thead{top:0;box-shadow:0 2px 5px #183e3914}
 .matrix-scroll tfoot{bottom:0}
 .matrix-scroll thead tr>*,.matrix-scroll tfoot tr>*{background:#144d4b;color:white}
+.matrix-scroll :is(thead,tfoot) tr>:first-child{background:#144d4b}
 .matrix-scroll small{display:block;margin-top:2px;font-size:12px;font-weight:400;opacity:.78}
 .matrix-scroll :is(input:not([type=checkbox]),textarea){min-width:0;width:100%;padding:6px 7px;background:white;border:1px solid #d5e1e0;border-radius:5px;color:#183839;font:inherit;font-weight:400;box-sizing:border-box}
 .matrix-scroll textarea{resize:vertical;display:block}
