@@ -37,16 +37,52 @@ def migrate(db):
 _CATS = [
     ("Hotel / Lodge", r"guest ?house|hotel|lodge|room booked|tariff|traiff|check ?out|cheque out"),
     ("Courier", r"parcel|courier|luggage|transport|lr no|delivery receipt"),
-    ("Porter & labour", r"hamali|loading|unloading|labour|porter|8ft|1ton|tempo|trip details"),
+    ("Porter & labour", r"\bhama|loading|unloading|labour|porter|8ft|1ton|tempo|trip details"),
     ("Auto", r"auto ride|\bauto\b|rickshaw|rapido|bajaj re"),
     ("Travelling", r"ticket|journey|railway|metro|fare|cidco|uts|msrtc|bus|\bkm\b|cab|uber|ola"),
     ("Xerox", r"xerox|print ?out|photocopy|zerox"),
-    ("Stationery", r"stationery|stationary|pen|file"),
+    ("Stationery", r"stationery|stationary|\bpens?\b|\bfiles?\b"),
     ("Water bottle", r"water|bisleri|पाणी|pani"),
-    ("Fooding", r"meal|food|thali|restaurant|hotel bill|lunch|dinner|tea"),
+    ("Fooding", r"meal|food|thali|restaurant|hotel bill|lunch|dinner|\btea\b"),
     ("Mobile recharge", r"recharge|prepaid"),
 ]
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+# Printed train and metro tickets. Every railway ticket carries the same service code, 996411.
+_RAIL = r"996411|indian ?railway|ordinary journey|journey should comm"
+_METRO = r"ticket number|ticket type|do not fold the qr"
+_EACH_TICKET = (r"9964.?11", r"equipment ?id", r"valid ?upto", r"ticket ?number", r"ticket ?type")
+_TICKETS = r"\[(\d) tickets in this photo(?:: ([\d.+ ]+))?\]"
+
+
+def _is_ticket(low):
+    return bool(re.search(_RAIL, low) or re.search(_METRO, low))
+
+
+def _fares(low):
+    """The fares printed on train or metro tickets."""
+    # Train fares are always in steps of five rupees, so 18 is a 10 whose crossed zero was read as 8.
+    rail = [x for x in re.findall(r"\b[rb]s[. (]{0,4}(\d{1,4}) ?/", low) if int(x) and int(x) % 5 == 0] if re.search(_RAIL, low) else []
+    return rail or re.findall(r"a[a-z]e[\W_]{0,6}inr ?(\d{1,4})\b", low)
+
+
+def _ticket_guess(low):
+    """Date and fare of a train or metro ticket. The same ticket is read several times, so the date seen most is used."""
+    from collections import Counter
+    year = int(now()[:4])
+    dates = Counter()
+    for d, m, y in re.findall(r"(?<!\d)(?=(\d{2})[-/.] ?(\d{2})[-/. ]{1,2}(20\d{2}))", low):
+        if 1 <= int(d) <= 31 and 1 <= int(m) <= 12 and year - 2 <= int(y) <= year + 1:
+            dates[f"{y}-{m}-{d}"] += 1
+    date = dates.most_common(1)[0][0] if dates else ""
+    many = re.search(_TICKETS, low)
+    if many:
+        each = re.findall(r"\d+", many[2] or "")
+        return dict(date=date, category="Travelling", amount=str(sum(map(int, each))) if each else "",
+                    review_amount=True, tickets=int(many[1]))
+    fares = set(_fares(low))
+    return dict(date=date, category="Travelling", amount=fares.pop() if len(fares) == 1 else "")
 
 
 def guess(text, uploaded_on=""):
@@ -56,6 +92,8 @@ def guess(text, uploaded_on=""):
     if re.search(r"expenses? period|name & contact|name of the project co", low):
         # A whole filled-in expense form, not a single bill: it is typed in with "Enter bill".
         return dict(date="", category="", amount="", whole_sheet=True)
+    if _is_ticket(low):
+        return _ticket_guess(low)
     category = next((c for c, pat in _CATS if re.search(pat, low)), "")
     date = ""
     year_now = int((uploaded_on or now())[:4])
@@ -86,6 +124,8 @@ def guess(text, uploaded_on=""):
         # Two OCR passes can agree on the price but miss a table's total label.
         # A repeated unit price is also possible, so only suggest it for review.
         prices = re.findall(r"(?<![\w.,/])(\d{1,6}\.\d{2})(?![\w.,/])", low)
+        if prices and re.search(_RIDE + re.escape(prices[0]), low):
+            prices = []
         if len(prices) >= 2 and len(set(prices)) == 1 and _money(prices[0]):
             return dict(date=date, category=category, amount=prices[0], review_amount=True)
     return dict(date=date, category=category, amount=amount)
@@ -99,6 +139,10 @@ _TOTALS = [r"grand\s*total",
 _WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
                                      "fifteen sixteen seventeen eighteen nineteen".split())}
 _WORDS.update({w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if i >= 2})
+
+
+# "₹141.47 - Bajaj" in a ride app: the rupee sign is read as a digit, 2141.47.
+_RIDE = r"(?m)^\W*(?=[237]\d+\.\d{2}\s*-\s*[a-z])"
 
 
 def _money(x):
@@ -140,7 +184,8 @@ def _amount(low):
             if not hit:
                 continue
             after = re.sub(r"\(\s*\d\s*\)", " ", line[hit.end():])  # "Amount (₹)" is often read as "Amount (2)"
-            found = [m for m in (_money(x) for x in re.findall(_NUM, after)) if m]
+            # A lone digit beside a handwritten total is a piece of a longer figure.
+            found = [m for m in (_money(x) for x in re.findall(_NUM, after)) if m and len(m) > 1]
             if not found and i + 1 < len(lines) and re.fullmatch(r"[\s|:₹=\-]*(?:rs\.?|inr)?[\s₹]*" + _NUM + r"[\s|/\-=]*", lines[i + 1]):
                 found = [m for m in (_money(x) for x in re.findall(_NUM, lines[i + 1])) if m]
             if found:
@@ -160,9 +205,11 @@ def _amount(low):
     if len(slip_prices) == 1:
         return slip_prices.pop()
     for pat in (r"(?:amount|rs\.?|inr|₹)\s*[:=\-]?\s*(\d{1,6}(?:\.\d{1,2})?)", r"(\d{1,6}\.\d{2})\s*-\s*[a-z]"):
-        found = [m for m in (_money(x) for x in re.findall(pat, low)) if m]
+        # "Rs.10/- per day will be charged per parcel" is a rule of the shop, not the price.
+        found = [m for m in (_money(x) for line in lines if not re.search(r"\bper (?:day|parcel)", line)
+                             for x in re.findall(pat, line)) if m]
         if found:
-            return found[0]
+            return "" if re.search(_RIDE + re.escape(found[0]), low) else found[0]
     return ""
 
 
@@ -242,7 +289,52 @@ def _table_text(im, text):
     return again if seen else again + "\n" + CHECK_AMOUNT
 
 
+def _ticket_text(im, text):
+    """Read a train or metro ticket again without its coloured background, and note when the photo shows several."""
+    import intake
+    from concurrent.futures import ThreadPoolExecutor
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    rgb = ImageOps.exif_transpose(im).convert("RGB")
+    rgb.thumbnail((1700, 1700))
+    red, green, blue = rgb.split()
+
+    def again(channel):
+        paper = channel.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(20))
+        ink = ImageChops.subtract(paper, channel).point(lambda v: min(255, int(v * 2.2)))
+        clean = ImageOps.invert(ink)
+        return intake.tesseract_text(clean.resize((clean.width * 3 // 2, clean.height * 3 // 2), Image.LANCZOS), psm=6)
+
+    with ThreadPoolExecutor(2) as pool:
+        more = list(pool.map(again, (red, ImageChops.lighter(ImageChops.lighter(red, green), blue))))
+    best, fares = 1, []
+    for one in more:  # One reading at a time: the first text already holds the photo more than once.
+        low = one.lower()
+        n = max(len(re.findall(label, low)) for label in _EACH_TICKET)
+        found = _fares(low)
+        if n > best:
+            best, fares = n, []
+        if n == best and len(found) == n:
+            fares = found
+    out = "\n".join([text, *more])
+    if best > 1:
+        out += f"\n[{best} tickets in this photo" + (": " + " + ".join(fares) if fares else "") + "]"
+    return out
+
+
 def _ocr(raw, ext):
+    text = _read(raw, ext)
+    if ext != ".pdf" and _is_ticket(text.lower()):
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(raw)) as im:
+                im.load()
+                return _ticket_text(im, text)
+        except Exception:
+            return text
+    return text
+
+
+def _read(raw, ext):
     try:
         from PIL import Image
         import intake
@@ -430,6 +522,15 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0, text=None):
             return dict(id=bid, duplicate=False, added=added)
         finally:
             db.execute("RELEASE auto_receipt")
+    if g.get("tickets"):
+        reason = f"This photo shows {g['tickets']} tickets. " + (
+            "The amount is for all of them together. Check it with the photo." if g["amount"] else "Enter the total of all the tickets.")
+    elif reason in ("Check receipt details.", "Check receipt date.", "Check total.") and not g.get("whole_sheet"):
+        missing = [k for k in ("date", "category", "amount") if not g.get(k)]
+        if missing:
+            reason = f"Could not read the {' and '.join(missing) if len(missing) < 3 else 'date, category and amount'}. Enter from the photo."
+        elif _is_ticket(text.lower()):
+            reason = "Ticket read. Check it with the photo and press Add to sheet."
     if reason == MISMATCH:
         g["amount"] = ""  # A figure that is probably misread is not offered.
     g["review_reason"] = reason

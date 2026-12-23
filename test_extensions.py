@@ -1615,6 +1615,24 @@ class SupervisorExpenses(Base):
         self.assertEqual(sb.guess("Amount in words: One Hundred Thirty Five Rupees Only")["amount"], "135")
         self.assertEqual(sb.guess("Sub total 100\nGST 18\nGrand Total : 1,180.00")["amount"], "1180.00")
         self.assertEqual(sb.guess("Total Amount\n₹ 450")["amount"], "450")
+        # Made-up tickets. A crossed zero is read as 8, a date is cut or joined to the time, and the ticket is read twice.
+        rail = "INDIAN RAILWAYS\nJourney Should Commence within 1 hour\nUTS: X Rs. {}\nSAC:996411\nR1 {}"
+        self.assertEqual(sb.guess(rail.format("18/-", "14/12/202614.28") + "\n" + rail.format("(10/-", "4/12/2026 14:28")),
+                         dict(date="2026-12-14", category="Travelling", amount="10"))
+        self.assertEqual(sb.guess(rail.format("10/-", "14/12/2026") + "\n" + rail.format("15/-", "14/12/2026"))["amount"], "",
+                         "Two different fares are not guessed between")
+        metro = "TICKET TYPE: SJT TICKET TYPE: SJT\nDATE 15-12-2026\nFARE INR 30 FASE INR 30\n"
+        two = sb.guess(metro + "[2 tickets in this photo: 30 + 30]")
+        self.assertEqual((two["amount"], two["tickets"], two["review_amount"]), ("60", 2, True))
+        self.assertEqual(sb.guess(metro + "[2 tickets in this photo]")["amount"], "")
+        from unittest import mock
+        with mock.patch("intake.tesseract_text", return_value=metro):
+            from PIL import Image
+            self.assertIn("[2 tickets in this photo: 30 + 30]", sb._ticket_text(Image.new("RGB", (60, 40), "white"), metro + metro),
+                          "The same two tickets read again are not counted again")
+        # A shop rule, a stray digit beside "Total" and a rupee sign read as 2 are not amounts.
+        self.assertEqual(sb.guess("DELIVERY RECEIPT\nUnloading charges\nTotal ns 2 aa\nrs.10/- per day will be charged per parcel")["amount"], "")
+        self.assertEqual(sb.guess("Auto ride\n15 Dec 3:35PM\n2141.47 - Bajaj RE\n2141.47 - Bajaj RE")["amount"], "")
         self.assertTrue(sb.guess("EXPENSES Name & Contact: X  Expenses Period: 26-10-26 to 31-10-26")["whole_sheet"])
         sup = self.ok(self.acct.post("/api/supervisor-expenses/resolve", json=dict(fs_name="Photo Supervisor", pc_name="Photo PC", ulb="Panvel")))["supervisor"]
         from PIL import Image
