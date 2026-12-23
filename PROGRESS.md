@@ -1,5 +1,17 @@
 # FieldLedger review and development handoff
 
+## Current state, 23 December 2026: branch `weekly-fooding-and-demo`
+
+Continue from this branch. It holds everything on `main` and all later work.
+
+- **Added on this branch:** weekly fooding, end-of-cycle supervisor sheets, the demo workspace, simple supervisor links, and the WhatsApp page under Expenses.
+- **WhatsApp photos:** `field_interakt.py` files each photo as a bill, payment QR, wage sheet or expense sheet. Messages come from the Interakt webhook, or `field_attendance.py` reads linked supervisors' photos from the attendance website once a minute and changes nothing there. Unclear sheet dates wait for Accounts and are never guessed. See [supervisor intake](docs/SUPERVISOR_MOBILE.md).
+- **Decided:** links and WhatsApp both stay until go-live. The Interakt webhook address and the attendance server are not to be changed.
+- **Expense sheet:** the total is the full bill amount. Company QR, deductions and the amount to pay the supervisor are shown below it.
+- **Not in Git:** `data`, `outputs`, demo logins, saved keys and sign-ins. Each computer has its own. Run `Reset demo.cmd` for new demo data, then link the supervisor number and sign in again on the Connection page.
+- **Tests:** `test_extensions`, `test_fooding`, `test_workflows`, and the browser tests.
+- **Next:** a separate Interakt address or number for daily use, and a trial with real handwritten sheets.
+
 **Latest review** — See [the financial controls, workflow changes and comparative test results](docs/COMPETITIVE_REVIEW.md) for the second review. It supersedes the initial test counts below.
 
 The branch `codex/account-enhancement` starts at `supervisor-links` commit `5f18883`, which includes `main` at `25f69be` plus supervisor phone links. No Windows-only code, private data, or independent competing model's changes were available for comparison. Compare any unpushed local work separately before switching over. The primary accounts interface is at `/`, the phone workflow is at `/f/…`, and the secondary React client is at `/v2`.
