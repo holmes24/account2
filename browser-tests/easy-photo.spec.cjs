@@ -45,7 +45,7 @@ test('a supervisor who hardly uses a phone sends four photos without typing',asy
  const home=await (await page.request.get(path+'/api/home')).json();
  expect([home.bills.length,home.qrs.length,home.forms.length]).toEqual([1,1,2]);
  // The typed pages stay one press away, and the phone remembers the choice.
- await button(/Type on the phone/).click();
+ await button(/All options/).click();
  await expect(button(/Add today/)).toBeVisible();
  await page.reload();
  await expect(button(/Add today/)).toBeVisible();

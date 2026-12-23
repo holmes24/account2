@@ -82,6 +82,10 @@ export const WORDS:Record<string,[string,string]>={
  ez_sent:['Sent','भेज दिया'], ez_sent_sub:['Accounts have received it.','अकाउंट्स को मिल गया है।'], ez_dup:['Already sent before','यह पहले ही भेजा हुआ है'],
  ez_wait:['Sending. Please wait.','भेज रहे हैं। रुकिए।'], ez_keep:['Not sent. Your photo is still here. Press Send again.','नहीं गया। फ़ोटो यहीं है। फिर से “भेजें” दबाएँ।'],
  ez_much:['How much? (if you know)','कितने रुपये? (पता हो तो)'],
- ez_type:['Type on the phone instead','फ़ोन पर लिखकर भरें'], ez_photo:['Send by photo','फ़ोटो से भेजें'], ez_listen:['Listen','सुनें'], ez_mine:['What I sent','मैंने क्या भेजा'],
+ ez_type:['All options','सभी विकल्प'], ez_or:['Or fill it here','या यहीं भरें'], ez_byphoto:['Send a photo','फ़ोटो भेजें'],
+ fill_wage_sub:['Type plates beside each team','हर टीम के सामने प्लेटें लिखें'], fill_expense_sub:['Type ₹ beside each expense','हर खर्च के सामने ₹ लिखें'],
+ by_day:['By day','दिन से'], by_exp:['By expense','खर्च से'], by_team:['By team','टीम से'], full_sheet:['Open the full sheet','पूरी शीट खोलें'],
+ fill_day_help:['Choose the day. Type the amount beside each expense.','दिन चुनें। हर खर्च के सामने रकम लिखें।'], fill_exp_help:['Choose the expense. Type the amount beside each day.','खर्च चुनें। हर दिन के सामने रकम लिखें।'],
+ fill_wday_help:['Choose the day. Type the plates beside each team.','दिन चुनें। हर टीम के सामने प्लेटें लिखें।'], fill_team_help:['Choose the team. Type the plates beside each day.','टीम चुनें। हर दिन के सामने प्लेटें लिखें।'], day_total:['This day','इस दिन'], line_total:['Total','कुल'], ez_photo:['Send by photo','फ़ोटो से भेजें'], ez_listen:['Listen','सुनें'], ez_mine:['What I sent','मैंने क्या भेजा'],
  private:['This link is only for you. Do not share it.','यह लिंक सिर्फ़ आपके लिए है। किसी को न भेजें।'],
 };

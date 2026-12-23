@@ -72,7 +72,7 @@ function Screen({title,sub,children,foot,right}:any){
 
 /* ---------------- First screen ---------------- */
 const TONE:any={draft:'amber',changing:'amber',returned:'red',received:'blue',checking:'blue',approved:'green',part:'green',paid:'green',rejected:'red'};
-function FormRow({f}:any){
+function FormRow({f,fill=false}:any){
  const open=f.source==='form';
  const what=open?(f.kind==='expense'?rs(f.total)+' · '+f.count+' '+t(f.count===1?'entry1':'entries'):f.total+' '+t('plates')+(f.ulb?' · '+f.ulb:'')):f.file;
  const inner=<><span className={'tile '+f.kind}>{f.kind==='expense'?<ReceiptText size={20}/>:<UsersRound size={20}/>}</span>
@@ -80,7 +80,7 @@ function FormRow({f}:any){
    <span className={'pill '+TONE[f.state.key]}>{t('s_'+f.state.key)}</span>
    {f.state.approved!==undefined&&<small>{t('approved_amt')} {rs(f.state.approved)}{Number(f.state.paid)>0&&<> · {t('paid_amt')} {rs(f.state.paid)}</>}</small>}
    {f.state.note&&<em>{f.state.note}</em>}</span>{open&&<ChevronRight size={20} className="dim"/>}</>;
- return open?<button className="item" onClick={()=>go('/form/'+f.id)}>{inner}</button>:<div className="item">{inner}</div>;
+ return open?<button className="item" onClick={()=>go('/form/'+f.id+(fill?'/fill':''))}>{inner}</button>:<div className="item">{inner}</div>;
 }
 function Late({x,reload}:any){
  const [busy,B]=useState(false),[err,E]=useState(''),[ok,O]=useState(false);
@@ -157,8 +157,10 @@ function Easy({h,reload,flip}:any){
     <label className="easyShoot"><span className="easyIcon"><Icon size={40}/><i><Camera size={17}/></i></span><b>{t('ez_'+k)}</b><small>{t('ez_'+k+'_sub')}</small>
      <input type="file" accept="image/*" capture="environment" aria-label={t('ez_'+k)+': '+t('camera')} onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value='';if(f.length)hold(k)(f)}}/></label>
     <div className="easyFoot"><Listen text={t('ez_'+k)+'. '+t('ez_'+k+'_sub')}/><Pick label={t('ez_gallery')} icon={ImagePlus} accept="image/jpeg,image/png,image/webp" onFiles={hold(k)} kind="line small"/></div></section>)}</div>
+   <h2 className="easyOr">{t('ez_or')}</h2>
+   <div className="two">{(['wage','expense'] as const).map(k=><button key={k} className={'fillCard '+k} onClick={()=>go('/fill/'+k)}>{k==='wage'?<UsersRound size={26}/>:<ReceiptIndianRupee size={26}/>}<b>{t(k)}</b><small>{t('fill_'+k+'_sub')}</small><span className="fillDemo" aria-hidden="true"><i/><u>{k==='wage'?'25':'₹ 40'}</u><i/><u>{k==='wage'?'30':'₹ 90'}</u></span></button>)}</div>
    {h.late.length>0&&<section><h2>{t('late')}</h2><div className="list">{h.late.map((x:any)=><Late key={x.id} x={x} reload={reload}/>)}</div></section>}
-   {back.length>0&&<section><h2>{t('unfinished')}</h2><div className="list">{back.slice(0,3).map((f:any)=><FormRow key={f.id} f={f}/>)}</div></section>}
+   {back.length>0&&<section><h2>{t('unfinished')}</h2><div className="list">{back.slice(0,3).map((f:any)=><FormRow key={f.id} f={f} fill/>)}</div></section>}
    {sent.length+h.bills.length+h.qrs.length>0&&<section><h2>{t('ez_mine')}</h2><div className="list">{sent.map((f:any)=><FormRow key={f.id} f={f}/>)}
     {h.bills.slice(0,3).map((b:any)=><div className="item" key={'b'+b.id}><span className="tile expense"><ReceiptText size={20}/></span><span className="grow"><b>{t('ez_bill')}{b.amount?' · '+rs(b.amount):''}</b><span className={'pill '+(b.tab==='processed'?'green':'blue')}>{t(b.tab==='processed'?'processed':'s_received')}</span></span></div>)}
     {h.qrs.slice(0,3).map((q:any)=><div className="item" key={'q'+q.id}><span className="tile expense"><QrCode size={20}/></span><span className="grow"><b>{t('ez_qr')}{q.merchant?' · '+q.merchant:''}</b><span className={'pill '+(q.status==='confirmed'?'green':q.status==='dismissed'?'red':'blue')}>{t(q.status==='pending'?'s_received':q.status==='confirmed'?'s_paid':'dismissed')}</span></span></div>)}</div></section>}
@@ -217,10 +219,10 @@ function Town({h,value,set}:any){
   <input className="text" aria-label={t('which_ulb')} placeholder={t('ulb_ph')} value={value} autoComplete="off" onChange={e=>{set(e.target.value);F(true)}}/>
   {hits.length>0&&<div className="hits">{hits.map(x=><button type="button" key={x} onClick={()=>{set(x);F(false)}}>{x}</button>)}</div>}</>;
 }
-function NewForm({kind,h}:any){
+function NewForm({kind,h,fill=false}:any){
  const [dates,D]=useState<string[]>(kind==='expense'?h.periods[0]:h.weeks[new Date(h.today+'T12:00').getDay()===1?1:0]);
  const [ulb,U]=useState(h.ulb||h.my_ulbs[0]||''),[copy,C]=useState(true),[err,E]=useState(''),[busy,B]=useState(false);
- const start=async()=>{E('');B(true);try{const r=await api('forms',{kind,period_start:dates[0],period_end:dates[1],ulb,copy:copy&&h.has_teams});replace('/form/'+r.id)}catch(e){E(say(e))}finally{B(false)}};
+ const start=async()=>{E('');B(true);try{const r=await api('forms',{kind,period_start:dates[0],period_end:dates[1],ulb,copy:copy&&h.has_teams});replace('/form/'+r.id+(fill?'/fill':''))}catch(e){E(say(e))}finally{B(false)}};
  return <Screen title={t(kind)} foot={<><Warn>{err}</Warn><button className="btn main" disabled={busy||!dates[0]||!dates[1]||(kind==='wage'&&!ulb.trim())} onClick={start}>{t('start')}<ChevronRight size={20}/></button></>}>
   <h2>{t(kind==='expense'?'which_period':'which_week')}</h2><Dates kind={kind} h={h} value={dates} set={D}/>
   {kind==='wage'&&<><h2>{t('which_ulb')}</h2><Town h={h} value={ulb} set={U}/>{h.has_teams&&<label className="check"><input type="checkbox" checked={copy} onChange={e=>C(e.target.checked)}/><Copy size={18}/>{t('copy')}</label>}</>}
@@ -322,18 +324,20 @@ function Sheet({id,sub,arg,h}:any){
  const noBill=x?f.data.entries.filter((e:any)=>!e.photos.length&&e.bill!=='with'&&e.paid!=='company').length:0;
  const filled=x?f.data.entries.filter((e:any)=>String(e.id).startsWith('rec-')).length:0;
  const empty=x?!f.data.entries.length:!f.data.teams.length;
+ const simple=sub==='fill'&&f.editing&&!f.data.split;
  const foot=f.editing?<><Warn>{err||(s.save==='wait'?s.err:'')}</Warn>
    {s.save==='wait'&&s.err&&<button className="btn line" onClick={()=>void s.flush().catch(()=>{})}>{t('retry')}</button>}
    <div className="totals"><span>{t('total')}<small>{count}</small></span><b>{total}</b></div>
-   <div className="two gap">{x?<button className="btn main" onClick={()=>go(`/form/${id}/entry/new`)}><Plus size={20}/>{t('add_exp')}</button>:<button className="btn line" onClick={()=>addTeam()}><Plus size={20}/>{t('add_team')}</button>}
-    <button className={'btn '+(x?'line':'main')} disabled={empty||busy} onClick={()=>{E('');Sure(true)}}>{t('check_send')}</button></div></>
+   <div className={simple&&x?'':'two gap'}>{simple&&x?null:x?<button className="btn main" onClick={()=>go(`/form/${id}/entry/new`)}><Plus size={20}/>{t('add_exp')}</button>:<button className="btn line" onClick={()=>addTeam()}><Plus size={20}/>{t('add_team')}</button>}
+    <button className={'btn '+(x&&!simple?'line':'main')} disabled={empty||busy} onClick={()=>{E('');Sure(true)}}>{t('check_send')}</button></div></>
   :f.can_change?<><Warn>{err}</Warn><button className="btn main" disabled={busy} onClick={async()=>{B(true);E('');try{await api(`forms/${id}/reopen`,{});await s.load()}catch(e){E(say(e))}finally{B(false)}}}>{t('change')}</button></>:<p className="hint center">{t('cant_change')}</p>;
  function addTeam(){const id=uid();s.change({data:{teams:[...s.current().data.teams,{id,names:[''],days:{},note:''}]}});setTimeout(()=>{const el=document.getElementById('n-'+id);el?.scrollIntoView({block:'center'});el?.focus()},60)}
  return <Screen title={title} sub={under} right={f.editing?<Saved s={s.save}/>:<span className={'pill '+TONE[f.state.key]}>{t('s_'+f.state.key)}</span>} foot={foot}>
   {f.note&&<p className="callout"><b>{t('correct')}</b> {f.note}</p>}
   {f.editing&&filled>0&&<p className="callout filled"><b>{filled} {t(filled===1?'entry1':'entries')} {t('filled')}</b> {t('filled_help')}</p>}
-  {x?<>{f.editing&&<Ledger f={f} h={h} change={s.change}/>}{!empty&&<Entries f={f} h={h} id={id}/>}</>:<Teams f={f} today={h.today} change={s.change}/>}
+  {simple?<Fill f={f} h={h} s={s}/>:x?<>{f.editing&&<Ledger f={f} h={h} change={s.change}/>}{!empty&&<Entries f={f} h={h} id={id}/>}</>:<Teams f={f} today={h.today} change={s.change}/>}
   {(f.editing||f.data.note)&&!empty&&<label className="f mt">{t('note')}<textarea rows={2} maxLength={500} readOnly={!f.editing} value={f.data.note||''} onChange={e=>s.change({data:{note:e.target.value}})}/></label>}
+  {simple&&<button className="btn plain mt" onClick={()=>replace('/form/'+id)}>{t('full_sheet')}<ChevronRight size={18}/></button>}
   {f.editing&&!f.sent&&<button className="btn plain danger" onClick={async()=>{if(!confirm(t('del_sure')))return;try{s.current().editing=false;await api(`forms/${id}/delete`,{});store.set('fl-form-'+token.slice(0,8)+'-'+id,null);replace('/')}catch(e){s.current().editing=true;E(say(e))}}}><Trash2 size={17}/>{t('del_sheet')}</button>}
   {sure&&<Dialog close={()=>Sure(false)} title={t('sure')}><div className="summary"><span>{title}<small>{under}</small></span><b>{total}<small>{count}</small></b></div>
    {x&&<div className="payerBreakdown">{['me','company'].map(payer=><div key={payer}><span>{t(payer)}</span><b>{rs(sumEntries(f.data.entries.filter((e:any)=>e.paid===payer)))}</b></div>)}</div>}
@@ -363,6 +367,62 @@ function Recent({h}:any){
  {tab&&<div className="upload-list list">{items(tab).map(x=><div className="item" key={x.id}><span className="grow"><b>{x.name||x.merchant||'QR #'+x.id}</b><small>{[x.date,x.category&&label(h,x.category)].filter(Boolean).join(' · ')}</small></span>{tab==='qr'?t(x.status):x.amount?rs(x.amount):'—'}</div>)}</div>}</section>
 }
 
+/* One amount typed for one date and one expense, as used by the grid and by the simple list. */
+function putAmount(entries:any[],date:string,category:string,raw:string){
+ const list=entries.filter(x=>x.date===date&&x.category===category);
+ if(list.length>1)return entries;
+ const amount=money(raw),old=list[0];
+ const plain=old&&!old.photos.length&&!old.description&&!old.km&&!old.bill&&old.paid==='me';
+ if(old)return !amount&&plain?entries.filter(x=>x!==old):entries.map(x=>x===old?{...x,amount}:x);
+ return amount?[...entries,{id:uid(),date,category,amount,paid:'me',description:'',photos:[],bill:'',km:''}]:entries;
+}
+const nextBox=(e:any)=>{if(e.key!=='Enter')return;const all=Array.from(document.querySelectorAll<HTMLInputElement>('.fillRows input.box:not([readonly])'));const n=all[all.indexOf(e.currentTarget)+1];if(n)n.focus();else e.currentTarget.blur()};
+/* The simple sheet: choose one day (or one expense, or one team), then type the value beside each name. */
+function Fill({f,h,s}:any){
+ const x=f.kind==='expense',days=daysOf(f.period_start,f.period_end).filter(d=>d<=h.today);
+ const entries=f.data.entries||[],teams=f.data.teams||[];
+ const [by,By]=useState('day'),[day,Day]=useState(days.at(-1)||f.period_start),[all,All]=useState(false),[busy,B]=useState(''),[err,E]=useState('');
+ const known=(c:string)=>!h.categories||h.categories.some((k:any)=>k.name===c);
+ // The order is fixed on opening, so a row never moves while someone is typing in it.
+ const [usual]=useState<string[]>(()=>[...new Set<string>([...COMMON.slice(0,9),...entries.map((e:any)=>e.category),...(h.frequent||[]).slice(0,6)])].filter(known));
+ const heads=all?[...usual,...(h.categories||[]).map((c:any)=>c.name).filter((c:string)=>!usual.includes(c))]:usual;
+ const [cat,Cat]=useState(usual[0]),[team,Team]=useState(teams[0]?.id||'');
+ const strip=useRef<HTMLDivElement>(null);
+ useEffect(()=>{strip.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'center'})},[by]);
+ const person=teams.find((v:any)=>v.id===team)||teams[0];
+ const teamName=(v:any,n:number)=>v.names.filter(Boolean).join(' & ')||t('team')+' '+(n+1);
+ const plates=(id:string,d:string,raw:string)=>s.change({data:{teams:s.current().data.teams.map((v:any)=>v.id===id?{...v,days:{...v.days,[d]:{t:digits(raw)}}}:v)}});
+ const attach=async(d:string,c:string,files:File[])=>{const key=d+c;B(key);E('');try{for(const file of files){const p=await s.addPhoto(file);s.change({data:{entries:s.current().data.entries.map((e:any)=>e.date===d&&e.category===c?{...e,bill:'photo',photos:[...new Set([...e.photos,p.id])]}:e)}})}}catch(e){E(say(e))}finally{B('')}};
+ const done=(d:string)=>x?entries.some((e:any)=>e.date===d):teams.some((v:any)=>dayPlates(v.days[d])>0);
+ const row=(d:string,c:string,head:any,name:string)=>{
+  const list=entries.filter((e:any)=>e.date===d&&e.category===c),one=list.length===1?list[0]:null;
+  const open=()=>go('/form/'+f.id+'/entry/'+list[0].id);
+  return <div className={'fillRow'+(list.length?' has':'')} key={d+c}>{list.length?<button type="button" className="fillName" onClick={open}>{head}</button>:<label className="fillName" htmlFor={'v'+d+c}>{head}</label>}
+   {one&&(one.photos.length||one.bill==='with'?<span className="fillBill ok" title={t('bill')}><Check size={20}/></span>:<label className={'fillBill'+(busy===d+c?' busy':'')}><Camera size={20}/><input type="file" accept="image/*" capture="environment" disabled={!!busy} aria-label={t('bill_photo')+': '+name} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void attach(d,c,files)}}/></label>)}
+   <span className="fillBox"><i>₹</i><input id={'v'+d+c} className="box" aria-label={name} inputMode="decimal" enterKeyHint="next" autoComplete="off" placeholder="–" readOnly={list.length>1} value={list.length>1?sumEntries(list):one?.amount||''} onKeyDown={nextBox} onFocus={e=>e.target.select()} onClick={()=>{if(list.length>1)open()}} onChange={e=>s.change({data:{entries:putAmount(s.current().data.entries,d,c,e.target.value)}})}/></span></div>};
+ const box=(v:any,d:string,name:string)=><span className="fillBox"><input id={'v'+d+v.id} className="box" aria-label={name} inputMode="numeric" enterKeyHint="next" autoComplete="off" placeholder="–" value={v.days[d]?dayPlates(v.days[d])||'':''} onKeyDown={nextBox} onFocus={e=>e.target.select()} onChange={e=>plates(v.id,d,e.target.value)}/></span>;
+ const dayHead=(d:string)=><><b className="fillDate">{Number(d.slice(8))}</b><span>{week(d)}<small>{dm(d)}</small></span></>;
+ const help=t(x?(by==='day'?'fill_day_help':'fill_exp_help'):(by==='day'?'fill_wday_help':'fill_team_help'));
+ return <div className="fill">
+  <Seg label={help} value={by} set={By} options={[['day',t('by_day')],['item',t(x?'by_exp':'by_team')]]}/>
+  <div className="easyAsk"><p>{help}</p><Listen text={help}/></div>
+  <Warn>{err}</Warn>
+  {by==='day'?<div className="strip" ref={strip}>{days.map(d=><button type="button" key={d} aria-pressed={d===day} aria-label={week(d)+' '+dm(d)} onClick={()=>Day(d)}><small>{week(d)}</small><b>{Number(d.slice(8))}</b><i className={done(d)?'on':''}/></button>)}</div>
+  :x?<div className="strip" ref={strip}>{heads.map(c=>{const Icon=ICON[c]||Banknote;return <button type="button" key={c} aria-pressed={c===cat} onClick={()=>Cat(c)}><Icon size={20}/><small>{label(h,c)}</small></button>})}</div>
+  :<div className="strip" ref={strip}>{teams.map((v:any,n:number)=><button type="button" key={v.id} aria-pressed={v===person} onClick={()=>Team(v.id)}><b>{teamName(v,n)}</b></button>)}</div>}
+  {!x&&!teams.length&&<div className="blank"><UsersRound size={34}/><p>{t('no_team')}</p></div>}
+  {(x||teams.length>0)&&<div className="fillRows">
+   {x&&by==='day'&&heads.map(c=>{const Icon=ICON[c]||Banknote;return row(day,c,<><Icon size={21}/><span>{label(h,c)}</span></>,label(h,c))})}
+   {x&&by==='item'&&days.map(d=>row(d,cat,dayHead(d),label(h,cat)+' '+dm(d)))}
+   {!x&&by==='day'&&teams.map((v:any,n:number)=><div className={'fillRow'+(dayPlates(v.days[day])?' has':'')} key={v.id}>{v.names.length>1?<label className="fillName" htmlFor={'v'+day+v.id}>{teamName(v,n)}</label>:<input id={'n-'+v.id} className="fillPerson" placeholder={t('worker')} aria-label={t('worker')+' '+(n+1)} maxLength={80} value={v.names[0]||''} onChange={e=>s.change({data:{teams:s.current().data.teams.map((o:any)=>o.id===v.id?{...o,names:[e.target.value]}:o)}})}/>}
+     {!teamPlates(v)&&<button type="button" className="fillBill" aria-label={t('remove')+': '+teamName(v,n)} onClick={()=>s.change({data:{teams:s.current().data.teams.filter((o:any)=>o.id!==v.id)}})}><X size={18}/></button>}{box(v,day,teamName(v,n))}</div>)}
+   {!x&&by==='item'&&person&&days.map(d=><div className={'fillRow'+(dayPlates(person.days[d])?' has':'')} key={d}><label className="fillName" htmlFor={'v'+d+person.id}>{dayHead(d)}</label>{box(person,d,dm(d))}</div>)}
+   <div className="fillSum"><span>{by==='day'?dm(day):x?label(h,cat):teamName(person,teams.indexOf(person))}</span><b>{x?rs(sumEntries(entries.filter((e:any)=>by==='day'?e.date===day:e.category===cat))):(by==='day'?teams.reduce((n:number,v:any)=>n+dayPlates(v.days[day]),0):teamPlates(person))+' '+t('plates')}</b></div>
+  </div>}
+  {x&&<button type="button" className="btn plain" onClick={()=>All(!all)}>{t(all?'less':'more')}</button>}
+ </div>;
+}
+
 function Ledger({f,h,change}:any){
  const entries=f.data.entries,days=daysOf(f.period_start,f.period_end);
  const [focus,setFocus]=useState<any>(null),[modal,show]=useState<any[]|null>(null),[filter,search]=useState('');
@@ -372,12 +432,7 @@ function Ledger({f,h,change}:any){
  const missing=entries.filter(x=>!x.photos.length&&x.bill!=='with'&&x.paid!=='company');
  const open=(x:any)=>go('/form/'+f.id+'/entry/'+x.id);
  const write=(d:string,c:string,list:any[],raw:string)=>{
-  const amount=money(raw),old=list[0];
-  if(list.length>1)return;
-  const fresh={id:uid(),date:d,category:c,amount,paid:'me',description:'',photos:[],bill:'',km:''};
-  const plain=old&&!old.photos.length&&!old.description&&!old.km&&!old.bill&&old.paid==='me';
-  const updated=old?(!amount&&plain?entries.filter(x=>x!==old):entries.map(x=>x===old?{...x,amount}:x)):amount?[...entries,fresh]:entries;
-  change({data:{entries:updated}});
+  if(list.length<2)change({data:{entries:putAmount(entries,d,c,raw)}});
  };
  const active=focus?items(focus.d,focus.c):[];
  return <>
@@ -546,6 +601,7 @@ function App(){
  const [,page,id,sub,arg]=route.split('/');
  if(page==='snap')return <CheckPhoto key={id} h={h}/>;
  if(page==='new')return <NewForm key={id} kind={id==='wage'?'wage':'expense'} h={h}/>;
+ if(page==='fill')return <NewForm key={'fill'+id} kind={id==='wage'?'wage':'expense'} h={h} fill/>;
  if(page==='form')return <Sheet key={id} id={Number(id)} sub={sub} arg={arg} h={h}/>;
  if(page==='bills')return <Bills h={h}/>;
  if(page==='qr')return <Qr h={h}/>;

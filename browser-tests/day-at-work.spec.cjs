@@ -54,7 +54,7 @@ test('private phone link sends expenses and wages, then shows both in history',a
   await button('Go to first screen').click();
  };
  await button('English').click();
- await button(/Type on the phone/).click();
+ await button(/All options/).click();
  await expect(button(/Add today/)).toBeVisible();
  await fits(page);
  await button(/Add today/).click();
