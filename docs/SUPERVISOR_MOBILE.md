@@ -31,6 +31,10 @@ Links and WhatsApp work side by side. A supervisor can use either one. Everythin
 6. Send one photo and check it under **Messages**. **Needs Accounts** means it could not be filed. **Change** files a bill or QR that is still to be checked as something else. A photo already added to a draft, paid or sent as a sheet is not moved.
 7. A number nobody linked shows under **Numbers not linked yet**. Its photo is not opened, so ask the person to send it again after linking. Accounts must be running for photos to be read.
 
+### Keeping the attendance address in Interakt
+
+The attendance app can hand over messages instead (`backend/app/fieldledger_forward.py` there). Set `FIELDLEDGER_WEBHOOK_URL` to the FieldLedger address ending in `/interakt` and `FIELDLEDGER_PHONES` to the supervisors' numbers in its `runtime.env`. Leave step 1 of **Connection** empty. The secret key here must be the one attendance uses.
+
 ### How a photo without a word is recognised
 
 - **Payment QR:** a UPI code, unless the photo is also a readable bill with a date, item and total. Such a bill waits in Bill photos, because it may already be paid.

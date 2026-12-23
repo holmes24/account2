@@ -2805,6 +2805,11 @@ class SupervisorLinks(Base):
                 self.assertEqual(send(worker, "shared-4", "message_api_sent")[0], 200)
                 self.assertEqual(send(worker, "shared-5", key=b"forged")[0], 403)
                 self.assertEqual(len(got), 3, "A forged message is never passed on")
+                body = json.dumps(dict(type="message_received", timestamp="2026-03-24T08:10:00", data=dict(customer=dict(channel_phone_number="919999000076"),
+                    message=dict(id="shared-7", message_content_type="Text", message="hello")))).encode()
+                sign = "sha256=" + hmac.new(b"fixture", body, hashlib.sha256).hexdigest()
+                self.assertEqual(provider.post("/interakt", content=body, headers={"Interakt-Signature": sign, "X-Passed-On": "attendance"}).status_code, 200)
+                self.assertEqual(len(got), 3, "A message handed over by attendance is not sent back to it")
                 code[0] = 500
                 self.assertEqual(send(worker, "shared-6")[0], 502, "Interakt must learn that it did not arrive")
             box = self.ok(self.sig.get("/api/whatsapp-inbox"))
@@ -2813,6 +2818,8 @@ class SupervisorLinks(Base):
             self.assertIsNone(self.ok(self.acct.get("/api/whatsapp-inbox"))["passing"])
         finally:
             self.ok(self.sig.post("/api/whatsapp-inbox/pass-on", json=dict(address="")))
+            with connect() as db:
+                db.execute("DELETE FROM fs_interakt_unknown WHERE phone='919999000076'"); db.commit()
         self.assertIsNone(self.ok(self.sig.get("/api/whatsapp-inbox"))["passing"])
 
     def test_whatsapp_reply_is_one_short_message(self):

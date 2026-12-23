@@ -203,7 +203,7 @@ def sender(db, number):
     return row[0] if row else None
 
 
-def queue(payload):
+def queue(payload, shared=False):
     """Keep a linked supervisor's message. False means it is not for FieldLedger."""
     if payload.get("type") != "message_received":
         return False
@@ -219,7 +219,7 @@ def queue(payload):
         db.execute("PRAGMA busy_timeout=900")
         db.execute("BEGIN IMMEDIATE")
         sid = sender(db, number)
-        if not sid and pass_address(db):
+        if not sid and shared:
             return False
         if not sid:
             # Kept so Accounts can see who wrote and link the number. The photo itself is not opened.
@@ -256,9 +256,10 @@ async def incoming(request: Request):
         raise HTTPException(403)
     try:
         with connect() as db:
-            other = pass_address(db)
+            # Already handed over by the other app: never send it back, or it would go round in circles.
+            other = "" if request.headers.get("X-Passed-On") else pass_address(db)
         try:
-            ours = await run_in_threadpool(queue, json.loads(raw))
+            ours = await run_in_threadpool(queue, json.loads(raw), bool(other))
         except (KeyError, AttributeError, ValueError, TypeError):
             if not other:
                 raise HTTPException(400, "Invalid Interakt event")
