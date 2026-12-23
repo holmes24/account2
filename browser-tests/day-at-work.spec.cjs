@@ -67,7 +67,7 @@ test('private phone link sends expenses and wages, then shows both in history',a
  await button(/Wage sheet/).click();
  await button('Start').click();
  await button('Add team').click();
- await page.getByPlaceholder('Worker name').first().fill('Sample Worker');
+ await page.getByLabel(/^Worker name/).first().fill('Sample Worker');
  await page.locator('.grid input:not(:disabled)').first().fill('48');
  await fits(page);
  await button('Check and send').click();

@@ -2,7 +2,7 @@
    Expense sheet, wage sheet, bill photos, payment QR and paper sheets; each goes to Accounts to verify. */
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ArrowLeft,Banknote,Bike,Bus,Camera,Check,ChevronRight,CloudOff,Coffee,Copy,CupSoda,Files,FileText,Fuel,Hotel,ImagePlus,Languages,Package,Plus,QrCode,ReceiptText,Trash2,Volume2,TrainFront,Utensils,UsersRound,X,Home as HomeIcon,ReceiptIndianRupee} from 'lucide-react';
+import {ArrowLeft,Banknote,Bike,Bus,Camera,Check,ChevronRight,CloudOff,Coffee,Copy,CupSoda,Files,FileText,Fuel,Hotel,ImagePlus,Languages,Package,Pencil,Plus,QrCode,ReceiptText,Trash2,Volume2,TrainFront,Utensils,UsersRound,X,Home as HomeIcon,ReceiptIndianRupee} from 'lucide-react';
 import {WORDS} from './field-words';
 
 const token=location.pathname.split('/')[2]||'';
@@ -222,10 +222,10 @@ function Town({h,value,set}:any){
 function NewForm({kind,h,fill=false}:any){
  const [dates,D]=useState<string[]>(kind==='expense'?h.periods[0]:h.weeks[new Date(h.today+'T12:00').getDay()===1?1:0]);
  const [ulb,U]=useState(h.ulb||h.my_ulbs[0]||''),[copy,C]=useState(true),[err,E]=useState(''),[busy,B]=useState(false);
- const start=async()=>{E('');B(true);try{const r=await api('forms',{kind,period_start:dates[0],period_end:dates[1],ulb,copy:copy&&h.has_teams});replace('/form/'+r.id+(fill?'/fill':''))}catch(e){E(say(e))}finally{B(false)}};
+ const start=async()=>{E('');B(true);try{const r=await api('forms',{kind,period_start:dates[0],period_end:dates[1],ulb,copy});replace('/form/'+r.id+(fill?'/fill':''))}catch(e){E(say(e))}finally{B(false)}};
  return <Screen title={t(kind)} foot={<><Warn>{err}</Warn><button className="btn main" disabled={busy||!dates[0]||!dates[1]||(kind==='wage'&&!ulb.trim())} onClick={start}>{t('start')}<ChevronRight size={20}/></button></>}>
   <h2>{t(kind==='expense'?'which_period':'which_week')}</h2><Dates kind={kind} h={h} value={dates} set={D}/>
-  {kind==='wage'&&<><h2>{t('which_ulb')}</h2><Town h={h} value={ulb} set={U}/>{h.has_teams&&<label className="check"><input type="checkbox" checked={copy} onChange={e=>C(e.target.checked)}/><Copy size={18}/>{t('copy')}</label>}</>}
+  {kind==='wage'&&<><h2>{t('which_ulb')}</h2><Town h={h} value={ulb} set={U}/><label className="check"><input type="checkbox" checked={copy} onChange={e=>C(e.target.checked)}/><Copy size={18}/>{t('copy')}</label></>}
  </Screen>;
 }
 
@@ -324,12 +324,13 @@ function Sheet({id,sub,arg,h}:any){
  const noBill=x?f.data.entries.filter((e:any)=>!e.photos.length&&e.bill!=='with'&&e.paid!=='company').length:0;
  const filled=x?f.data.entries.filter((e:any)=>String(e.id).startsWith('rec-')).length:0;
  const empty=x?!f.data.entries.length:!f.data.teams.length;
+ const idle=x?0:f.data.teams.filter((v:any)=>!teamPlates(v)&&v.names.some(Boolean)).length;
  const simple=sub==='fill'&&f.editing&&!f.data.split;
  const foot=f.editing?<><Warn>{err||(s.save==='wait'?s.err:'')}</Warn>
    {s.save==='wait'&&s.err&&<button className="btn line" onClick={()=>void s.flush().catch(()=>{})}>{t('retry')}</button>}
    <div className="totals"><span>{t('total')}<small>{count}</small></span><b>{total}</b></div>
    <div className={simple&&x?'':'two gap'}>{simple&&x?null:x?<button className="btn main" onClick={()=>go(`/form/${id}/entry/new`)}><Plus size={20}/>{t('add_exp')}</button>:<button className="btn line" onClick={()=>addTeam()}><Plus size={20}/>{t('add_team')}</button>}
-    <button className={'btn '+(x&&!simple?'line':'main')} disabled={empty||busy} onClick={()=>{E('');Sure(true)}}>{t('check_send')}</button></div></>
+    <button className={'btn '+(x&&!simple?'line':'main')} disabled={empty||busy||(!x&&!f.data.teams.some((v:any)=>teamPlates(v)))} onClick={()=>{E('');Sure(true)}}>{t('check_send')}</button></div></>
   :f.can_change?<><Warn>{err}</Warn><button className="btn main" disabled={busy} onClick={async()=>{B(true);E('');try{await api(`forms/${id}/reopen`,{});await s.load()}catch(e){E(say(e))}finally{B(false)}}}>{t('change')}</button></>:<p className="hint center">{t('cant_change')}</p>;
  function addTeam(){const id=uid();s.change({data:{teams:[...s.current().data.teams,{id,names:[''],days:{},note:''}]}});setTimeout(()=>{const el=document.getElementById('n-'+id);el?.scrollIntoView({block:'center'});el?.focus()},60)}
  return <Screen title={title} sub={under} right={f.editing?<Saved s={s.save}/>:<span className={'pill '+TONE[f.state.key]}>{t('s_'+f.state.key)}</span>} foot={foot}>
@@ -341,6 +342,7 @@ function Sheet({id,sub,arg,h}:any){
   {f.editing&&!f.sent&&<button className="btn plain danger" onClick={async()=>{if(!confirm(t('del_sure')))return;try{s.current().editing=false;await api(`forms/${id}/delete`,{});store.set('fl-form-'+token.slice(0,8)+'-'+id,null);replace('/')}catch(e){s.current().editing=true;E(say(e))}}}><Trash2 size={17}/>{t('del_sheet')}</button>}
   {sure&&<Dialog close={()=>Sure(false)} title={t('sure')}><div className="summary"><span>{title}<small>{under}</small></span><b>{total}<small>{count}</small></b></div>
    {x&&<div className="payerBreakdown">{['me','company'].map(payer=><div key={payer}><span>{t(payer)}</span><b>{rs(sumEntries(f.data.entries.filter((e:any)=>e.paid===payer)))}</b></div>)}</div>}
+   {!x&&idle>0&&<p className="callout amber">{idle} {t(idle===1?'team':'teams')} {t('left_out')}</p>}
    {noBill>0&&<p className="callout amber">{noBill} {t(noBill===1?'entry1':'entries')} {t('nobill_warn')}</p>}
    <p className="hint">{t('sure_sub')}</p><button className="btn main" disabled={busy} onClick={send}>{busy?t('sending'):t('send')}</button><button className="btn plain" onClick={()=>Sure(false)}>{t('back')}</button></Dialog>}
  </Screen>;
@@ -414,7 +416,7 @@ function Fill({f,h,s}:any){
   {(x||teams.length>0)&&<div className="fillRows">
    {x&&by==='day'&&heads.map(c=>{const Icon=ICON[c]||Banknote;return row(day,c,<><Icon size={21}/><span>{label(h,c)}</span></>,label(h,c))})}
    {x&&by==='item'&&days.map(d=>row(d,cat,dayHead(d),label(h,cat)+' '+dm(d)))}
-   {!x&&by==='day'&&teams.map((v:any,n:number)=><div className={'fillRow'+(dayPlates(v.days[day])?' has':'')} key={v.id}>{v.names.length>1?<label className="fillName" htmlFor={'v'+day+v.id}>{teamName(v,n)}</label>:<input id={'n-'+v.id} className="fillPerson" placeholder={t('worker')} aria-label={t('worker')+' '+(n+1)} maxLength={80} value={v.names[0]||''} onChange={e=>s.change({data:{teams:s.current().data.teams.map((o:any)=>o.id===v.id?{...o,names:[e.target.value]}:o)}})}/>}
+   {!x&&by==='day'&&teams.map((v:any,n:number)=><div className={'fillRow'+(dayPlates(v.days[day])?' has':'')} key={v.id}><span className="fillPeople">{v.names.map((who:string,i:number)=><label key={i}><input id={i?undefined:'n-'+v.id} className="fillPerson" placeholder={t('worker_ph')} aria-label={t('worker')+' '+(n+1)+(i?' / '+(i+1):'')} maxLength={80} value={who} onChange={e=>s.change({data:{teams:s.current().data.teams.map((o:any)=>o.id===v.id?{...o,names:o.names.map((old:string,j:number)=>j===i?e.target.value:old)}:o)}})}/><Pencil size={15}/></label>)}</span>
      {!teamPlates(v)&&<button type="button" className="fillBill" aria-label={t('remove')+': '+teamName(v,n)} onClick={()=>s.change({data:{teams:s.current().data.teams.filter((o:any)=>o.id!==v.id)}})}><X size={18}/></button>}{box(v,day,teamName(v,n))}</div>)}
    {!x&&by==='item'&&person&&days.map(d=><div className={'fillRow'+(dayPlates(person.days[d])?' has':'')} key={d}><label className="fillName" htmlFor={'v'+d+person.id}>{dayHead(d)}</label>{box(person,d,dm(d))}</div>)}
    <div className="fillSum"><span>{by==='day'?dm(day):x?label(h,cat):teamName(person,teams.indexOf(person))}</span><b>{x?rs(sumEntries(entries.filter((e:any)=>by==='day'?e.date===day:e.category===cat))):(by==='day'?teams.reduce((n:number,v:any)=>n+dayPlates(v.days[day]),0):teamPlates(person))+' '+t('plates')}</b></div>
@@ -533,7 +535,7 @@ function Teams({f,today,change}:any){
   {f.data.teams.length>1&&<select className="text" aria-label={t('jump_team')} value="" onChange={e=>document.getElementById('team-'+e.target.value)?.focus()}><option value="">{t('jump_team')}</option>{f.data.teams.map((x,n)=><option key={x.id} value={n}>{n+1} · {x.names.join(' & ')}</option>)}</select>}
   {!f.data.teams.length&&<div className="blank"><UsersRound size={34}/><p>{t('no_team')}</p></div>}
   {f.data.teams.map((x:any,n:number)=><section className="team" id={'team-'+n} tabIndex={-1} key={x.id}><header><b>{t('team')} {n+1}</b><span><b>{teamPlates(x)}</b> {t('plates')}</span>{edit&&<button className="round small" aria-label={t('remove')+' '+t('team')+' '+(n+1)} onClick={()=>{if(!teamPlates(x)||confirm(t('remove')+'?'))change({data:{teams:f.data.teams.filter((v:any)=>v.id!==x.id)}})}}><X size={18}/></button>}</header>
-   {x.names.map((name:string,i:number)=><div className="namerow" key={i}><input id={i?undefined:'n-'+x.id} className="text" placeholder={t('worker')} aria-label={t('worker')+' '+(i+1)} readOnly={!edit} maxLength={80} value={name} onChange={e=>set(x.id,(o:any)=>({...o,names:o.names.map((v:string,j:number)=>i===j?e.target.value:v)}))}/>
+   {x.names.map((name:string,i:number)=><div className="namerow" key={i}><input id={i?undefined:'n-'+x.id} className="text" placeholder={t('worker_ph')} aria-label={t('worker')+' '+(i+1)} readOnly={!edit} maxLength={80} value={name} onChange={e=>set(x.id,(o:any)=>({...o,names:o.names.map((v:string,j:number)=>i===j?e.target.value:v)}))}/>
     {edit&&(i?<button className="round small" aria-label={t('remove')} onClick={()=>set(x.id,(o:any)=>({...o,names:o.names.filter((_:any,j:number)=>j!==i)}))}><X size={17}/></button>:x.names.length<10&&<button className="round small" aria-label={t('add_worker')} onClick={()=>set(x.id,(o:any)=>({...o,names:[...o.names,'']}))}><Plus size={18}/></button>)}</div>)}
    <div className="scroll"><div className="grid" style={{gridTemplateColumns:split?`44px repeat(${days.length},minmax(31px,1fr))`:`repeat(${days.length},minmax(38px,1fr))`}}>
     {split&&<i/>}{days.map(d=><span key={d} className={d>today?'dim':''}>{week(d).slice(0,3)}<b>{Number(d.slice(8))}</b></span>)}

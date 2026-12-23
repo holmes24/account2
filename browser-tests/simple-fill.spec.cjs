@@ -49,7 +49,9 @@ test('a supervisor types values beside each expense, day and team, and sends bot
   await page.getByLabel('Worker name '+n,{exact:true}).fill(name);
   await page.getByLabel(name,{exact:true}).fill(plates);
  }
- await expect(page.locator('.fillSum')).toContainText('55 plates');await fits();await shot('f4');
+ await button('Add team').click();
+ await page.locator('.fillRow',{has:page.getByLabel('Worker name 3',{exact:true})}).locator('input.box').fill('4');
+ await expect(page.locator('.fillSum')).toContainText('59 plates');await fits();await shot('f4');
  await button('By team').click();await button('Sunil').click();
  await page.locator('.fillRows input.box').first().fill('12');
  await expect(page.locator('.fillSum')).toContainText('42 plates');await fits();await shot('f5');
@@ -61,6 +63,6 @@ test('a supervisor types values beside each expense, day and team, and sends bot
  const e=await form('expense'),w=await form('wage');
  expect([e.period_start,w.period_start]).toEqual([periods[1][0],weeks[1][0]]);
  expect(e.data.entries.map(x=>[x.date,x.category,Number(x.amount),x.photos.length]).sort()).toEqual([[e.period_start,'Auto',30,1],[e.period_end,'Auto',40,0],[e.period_end,'Lunch',90.5,0]].sort());
- expect(w.data.teams.map(x=>[x.names[0],Object.values(x.days).map(d=>d.t).sort()])).toEqual([['Ravi',['25']],['Sunil',['12','30']]]);
+ expect(w.data.teams.map(x=>[x.names[0],Object.values(x.days).map(d=>d.t).sort()])).toEqual([['Ravi',['25']],['Sunil',['12','30']],['',['4']]]);
  expect(errors).toEqual([]);
 });

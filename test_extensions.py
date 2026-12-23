@@ -2706,6 +2706,33 @@ class SupervisorLinks(Base):
         copy = self.ok(phone.post(api + "forms", json=dict(start, period_start="2026-03-30", period_end="2026-04-04", copy=True)))["id"]
         self.assertEqual(self.ok(phone.get(f"{api}forms/{copy}"))["data"]["teams"], [dict(id="a", names=["Worker K", "Worker L"], days={}, note="")])
         self.ok(phone.post(f"{api}forms/{copy}/delete"))
+        # Without an earlier sheet, the names come from what the ledger has for that town.
+        import field_links as fl
+        from database import connect, transaction
+        with transaction() as db:
+            db.execute("INSERT INTO scanify_ulb(app_id,name,local_ulb,first_seen,last_seen,created,modified) VALUES('990001','Scan Town','Names Town','x','x','x','x')")
+            for n, (who, gone) in enumerate([("Asha B", None), ("Balu C", None), ("Left Long Ago", "2026-01-01")]):
+                db.execute("INSERT INTO scanify_employee(app_id,qr_emp_id,name,first_seen,last_seen,missing_since,created,modified) VALUES('990001',?,?,'x','x',?,'x','x')", (n, who, gone))
+            db.execute("INSERT INTO beneficiary(name,employee_name,ulb,account_no) VALUES('Holder','Chitra D','Bank Town','123')")
+        with connect() as db:
+            self.assertEqual([t["names"] for t in fl.ledger_teams(db, " names  TOWN ")], [["Asha B"], ["Balu C"]])
+            self.assertEqual(fl.ledger_teams(db, "Bank Town"), [dict(id="led-1", names=["Chitra D"])])
+            self.assertEqual((fl.ledger_teams(db, "Nowhere"), fl.ledger_teams(db, "")), ([], []))
+        named = dict(start, ulb="Names Town", period_start="2026-03-30", period_end="2026-04-04")
+        blank = self.ok(phone.post(api + "forms", json=named))["id"]
+        self.assertEqual(self.ok(phone.get(f"{api}forms/{blank}"))["data"]["teams"], [])
+        self.assertEqual(self.ok(phone.post(api + "forms", json=dict(named, copy=True)))["id"], blank)  # Still blank, so the names are added.
+        teams2 = self.ok(phone.get(f"{api}forms/{blank}"))["data"]["teams"]
+        self.assertEqual([t["names"] for t in teams2], [["Asha B"], ["Balu C"]])
+        # A name can be changed or left out; a team without plates is not sent.
+        teams2 = [dict(teams2[0], names=["Asha Changed"], days={"2026-03-30": dict(t="9")}), teams2[1], dict(id="n", names=[""], days={"2026-03-31": dict(t="7")})]
+        self.fill(phone, api, blank, dict(split=False, rate="", teams=teams2))
+        other = next(x for x in self.ok(self.acct.get("/api/supervisor-submissions/wages"))["items"] if x["id"] == blank)
+        sent = self.ok(self.acct.get("/api/wages/field-source", params=dict(doc=other["doc"])))["records"]
+        self.assertEqual([(r["identity"], r["persons"], r["total_plates"]) for r in sent], [("Asha Changed", "1", "9"), ("Team 3 (name not given)", "1", "7")])
+        again = self.ok(phone.post(api + "forms", json=dict(named, period_start="2026-04-06", period_end="2026-04-11", copy=True)))["id"]
+        self.assertEqual([t["names"] for t in self.ok(phone.get(f"{api}forms/{again}"))["data"]["teams"]], [["Asha Changed"], ["Balu C"]])
+        self.ok(phone.post(f"{api}forms/{again}/delete"))
         # Accounts use it on a wage sheet: the supervisor can no longer change it.
         counts = dict(h=22, s=10, l=0, d=0, m=0)
         self.ok(self.acct.post("/api/wage-comparisons", json=dict(ulb="Sample Nagar Panchayat", period_from="2026-03-23", period_to="2026-03-28", wage_type="Regular wages",

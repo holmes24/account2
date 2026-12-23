@@ -308,6 +308,50 @@ def fill_recorded(db, sup, f):
     db.execute("UPDATE fs_form SET data=?,modified=? WHERE id=?", (json.dumps(f["data"], ensure_ascii=False), now(), f["id"]))
 
 
+def ledger_teams(db, ulb):
+    """Worker names FieldLedger already has for this town, one list of names for each team. Names only, never bank details.
+
+    The town's last five wage sheets come first, newest first, then its Scanify workers, then people in bank details."""
+    if not same(ulb):
+        return []
+    found = []
+    recent = [r["id"] for r in db.execute("SELECT id,ulb FROM wage_comparison WHERE status NOT IN ('Rejected','Revised') ORDER BY period_to DESC,id DESC")
+              if same(r["ulb"]) == same(ulb)][:5]
+    for sheet in recent:
+        for line in db.execute("SELECT id,label FROM wage_comparison_line WHERE comparison=? ORDER BY position", (sheet,)).fetchall():
+            found.append([r["name"] for r in db.execute("SELECT name FROM wage_comparison_payee WHERE line=? ORDER BY position", (line["id"],))] or [line["label"]])
+    if not found:
+        found = [[r["name"]] for r in db.execute("SELECT e.name,u.name town,u.local_ulb FROM scanify_employee e JOIN scanify_ulb u ON u.app_id=e.app_id "
+                                                 "WHERE e.missing_since IS NULL ORDER BY e.name COLLATE NOCASE") if same(ulb) in (same(r["town"]), same(r["local_ulb"]))]
+    if not found:
+        found = [[r["employee_name"] or r["name"]] for r in db.execute("SELECT employee_name,name,ulb FROM beneficiary WHERE archived IS NULL AND ulb!='' "
+                                                                       "ORDER BY coalesce(nullif(employee_name,''),name) COLLATE NOCASE") if same(r["ulb"]) == same(ulb)]
+    out, seen = [], set()
+    for names in found:
+        names = [_text(n, 80) for n in names if _text(n, 80)][:10]
+        if names and not seen & {same(n) for n in names}:  # One person appears once, in their newest team.
+            seen |= {same(n) for n in names}
+            out.append(dict(id=f"led-{len(out) + 1}", names=names))
+    return out[:60]
+
+
+def known_teams(db, sup, ulb):
+    """Names to start a wage sheet with: this supervisor's last sheet for the town, else the ledger's, else their last sheet anywhere."""
+    old = [dict(ulb=r["ulb"], data=json.loads(r["data"])) for r in
+           db.execute("SELECT ulb,data FROM fs_form WHERE supervisor=? AND kind='wage' AND source='form' ORDER BY id DESC LIMIT 30", (sup["id"],))]
+    old = [f for f in old if any(any(t["names"]) for t in f["data"]["teams"])]
+    pick = next((f for f in old if same(f["ulb"]) == same(ulb)), None)
+    if not pick:
+        named = ledger_teams(db, ulb)
+        if named:
+            return dict(split=False, rate="", teams=named)
+        pick = old[0] if old else None
+    if not pick:
+        return None
+    return dict(split=pick["data"]["split"], rate=pick["data"]["rate"],
+                teams=[dict(id=t["id"], names=t["names"]) for t in pick["data"]["teams"] if any(t["names"])])
+
+
 def start_form(db, u, sup, p):
     """Open the sheet for these dates, continuing one already started."""
     kind = p.get("kind")
@@ -318,6 +362,13 @@ def start_form(db, u, sup, p):
                 (sup["id"], kind))
     for f in mine:
         if (f["period_start"], f["period_end"]) == (start, end) and (kind == "expense" or same(f["ulb"]) == same(ulb)):
+            if kind == "wage" and p.get("copy"):  # A sheet opened earlier and still blank gets the names too.
+                full = _form(db, sup, f["id"])
+                blank = full["status"] in ("Draft", "Returned") and not any(any(t["names"]) or t["days"] for t in full["data"]["teams"])
+                named = known_teams(db, sup, ulb) if blank else None
+                if named:
+                    db.execute("UPDATE fs_form SET data=?,version=version+1,modified=? WHERE id=?",
+                               (json.dumps(_shape(kind, dict(full["data"], teams=named["teams"]), start, end), ensure_ascii=False), now(), f["id"]))
             return dict(id=f["id"], existing=True)
     if kind == "expense":
         for f in mine:
@@ -325,11 +376,7 @@ def start_form(db, u, sup, p):
                     f"You already have an expense sheet for {_span(f['period_start'], f['period_end'])}. Add these expenses there.")
     data = dict(entries=[]) if kind == "expense" else dict(split=False, rate="", teams=[])
     if p.get("copy") and kind == "wage":
-        last = db.execute("SELECT data FROM fs_form WHERE supervisor=? AND kind='wage' AND source='form' ORDER BY (ulb=? COLLATE NOCASE) DESC,id DESC LIMIT 1",
-                          (sup["id"], ulb)).fetchone()
-        if last:
-            old = json.loads(last["data"])
-            data = dict(split=old["split"], rate=old["rate"], teams=[dict(id=t["id"], names=t["names"]) for t in old["teams"] if any(t["names"])])
+        data = known_teams(db, sup, ulb) or data
     fid = insert(db, "fs_form", supervisor=sup["id"], kind=kind, period_start=start, period_end=end, ulb=ulb,
                  data=json.dumps(_shape(kind, data, start, end), ensure_ascii=False), created=now(), modified=now())
     if kind == "expense":
@@ -528,21 +575,21 @@ def _send_wage(db, u, sup, f):
     body, seen, total = [], set(), 0
     for n, t in enumerate(data["teams"], 1):
         names = [x for x in t["names"] if x]
-        if not names and not t["days"]:
-            continue
-        require(names, f"Team {n}: enter the worker's name.")
-        team = " & ".join(names)
+        if not any(plates(v) for v in t["days"].values()):
+            continue  # Names come filled in, so a team that did no plates is simply left out.
+        # The name is the supervisor's choice. Accounts see which team still needs one.
+        team = " & ".join(names) or f"Team {n} (name not given)"
         require(same(team) not in seen, f"{team} is written twice. Keep one and add the plates there.")
         seen.add(same(team))
         days = {k: v for k, v in sorted(t["days"].items()) if plates(v)}
-        require(days, f"{team}: enter the plates for at least one day, or remove this team.")
         for when, v in days.items():
             require(when <= today().isoformat(), f"{team}: {se._ddmm(when)} has not come yet. Clear that day.")
             # Without the split the types stay blank: a blank count is never read as zero.
             typed = split and any(v.get(k) for k in TYPES)
             counts = [int(v.get(k) or 0) for k in TYPES] + [0] if typed else [""] * 5
             total += plates(v)
-            body.append([team, f["ulb"], _span(f["period_start"], f["period_end"]), date.fromisoformat(when), *counts, plates(v), len(names), t["note"]])
+            body.append([team, f["ulb"], _span(f["period_start"], f["period_end"]), date.fromisoformat(when), *counts, plates(v), len(names) or 1,
+                         t["note"] or ("" if names else "Supervisor did not give the name")])
     require(body, "Add at least one team with plates first.")
     raw, _ = _workbook("Wage sheet", _facts(sup, f, ("ULB", f["ulb"]), ("Supervisor's rate per plate", amount(data["rate"]) if data["rate"] else ""),
                                             ("Note", data["note"])),
@@ -726,7 +773,7 @@ def summary(f):
     if f["kind"] == "expense":
         total = sum((Decimal(x["amount"]) for x in d["entries"] if re.fullmatch(r"\d+(\.\d+)?", x["amount"])), Decimal(0))
         return dict(count=len(d["entries"]), total=fmt(total))
-    return dict(count=len([t for t in d["teams"] if any(t["names"])]), total=str(sum(plates(v) for t in d["teams"] for v in t["days"].values())))
+    return dict(count=len([t for t in d["teams"] if any(t["names"]) or t["days"]]), total=str(sum(plates(v) for t in d["teams"] for v in t["days"].values())))
 
 
 def recent_media(db, sup):
