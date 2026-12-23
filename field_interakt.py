@@ -322,30 +322,66 @@ def workbook_info(raw, kind):
 
 
 def heading_days(text):
-    """First and last day from a table heading such as 14/12 15/12 16/12: at least five days, none missing."""
-    today = fl.today()
+    """First and last day from a table heading such as 14/12 15/12 16/12. A misread day counts by its place in the row,
+    so 1412 15/12 16/12 17/12 43/12 19/12 is still 14 to 19. At least five days must be clear."""
+    today, best = fl.today(), None
     for line in text.splitlines():
-        found = re.findall(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])", line)
-        if len(found) < 5:
+        found = re.findall(r"(?<![\d/])(\d{1,2})[/1]?(\d{2})(?![\d/])", line)
+        starts = []
+        for n, (d, m) in enumerate(found):
+            try:
+                day = datetime(today.year, int(m), int(d)).date()
+            except ValueError:
+                continue
+            starts.append((day.replace(year=day.year - 1) if day > today + timedelta(days=31) else day) - timedelta(days=n))
+        if not starts:
             continue
-        days = [datetime(today.year, int(m), int(d)).date() for d, m in found]
-        if days[0] > today:
-            days = [d.replace(year=d.year - 1) for d in days]
-        if all((b - a).days == 1 for a, b in zip(days, days[1:])):
-            return days[0].isoformat(), days[-1].isoformat()
-    raise ValueError("No heading days")
+        first = max(set(starts), key=starts.count)
+        if starts.count(first) < 5 or len(found) - starts.count(first) > 2:
+            continue
+        days = (first, first + timedelta(days=len(found) - 1))
+        if best and (days[0] > best[1] or days[1] < best[0]):
+            raise ValueError("Two different headings")
+        best = (min(days[0], best[0]), max(days[1], best[1])) if best else days
+    if not best:
+        raise ValueError("No heading days")
+    return best[0].isoformat(), best[1].isoformat()
 
 
 def sheet_period(text):
-    """The dates written on a photographed sheet, such as 14/12/2026 to 20/12/2026. Blank when they are not clear."""
-    found = re.findall(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{4})\s*(?:to|-|–|—)\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b", text, re.I)
-    try:
-        start, end = dates_in(" ".join(found[0])) if len(set(found)) == 1 else heading_days(text)
-    except ValueError:
+    """The dates on a photographed sheet, such as 14/12/2026 to 20/12/2026. Blank when they are not clear.
+
+    Written dates and heading days are compared: a heading that lost its first or last column is not enough alone."""
+    full = r"(\d{1,2}[/-]\d{1,2}[/-]\d{4})"
+    pairs = set()
+    for a, b in re.findall(rf"\b{full}\s*(?:to|-|–|—)\s*{full}\b", text, re.I):
         try:
-            start, end = heading_days(text)
+            pairs.add(tuple(dates_in(f"{a} {b}")))
         except ValueError:
+            pass
+    ends = set()
+    for b in re.findall(rf"\bto\s*{full}\b", text, re.I):
+        try:
+            ends.update(dates_in(b))
+        except ValueError:
+            pass
+    try:
+        heading = heading_days(text)
+    except ValueError:
+        heading = None
+    if len(pairs) == 1:
+        start, end = pairs.pop()
+        if heading and not (start <= heading[0] and heading[1] <= end):
             return []
+    elif heading and not pairs:
+        start, end = heading
+        if len(ends) == 1:
+            last = ends.pop()
+            if not 0 <= (datetime.fromisoformat(last) - datetime.fromisoformat(end)).days <= 2:
+                return []
+            end = last
+    else:
+        return []
     days = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).days
     age = (fl.today() - datetime.fromisoformat(start).date()).days
     return [start, end] if 0 <= days <= 31 and 0 <= age <= 120 else []
@@ -388,7 +424,8 @@ def prepare(raw, caption):
     kind = kind or sheet_kind(text) or "bill"
     period = []
     if kind in ("wage", "expense") and not dates_in(caption):
-        period = sheet_period(text) or ([] if name.endswith(".pdf") else sheet_period(bills.plain_text(data)))
+        # Both readings together: a column lost in one is often clear in the other.
+        period = sheet_period(text if name.endswith(".pdf") else text + "\n" + bills.plain_text(data))
     return dict(kind=kind, data=data, name=name, text=text, days=[], period=period, town="")
 
 
@@ -420,13 +457,8 @@ def route(db, sid, key, caption, when, file, ref=None):
     days = file["days"]
     if not dates and not period and days and kind == "expense":
         period = list(bills.receipt_period(db, sup, days[0]))
-    if not dates and not period and not days:
-        if kind == "expense":
-            period = list(bills.receipt_period(db, sup, when))
-        else:
-            received = datetime.fromisoformat(when).date()
-            monday = received - timedelta(days=received.weekday())
-            period = [monday.isoformat(), (monday+timedelta(days=6)).isoformat()]
+    # Never guess: a sheet filed under the wrong dates is hard to notice later.
+    require(dates or period or days or name.endswith(".xlsx"), "The dates on this sheet are not clear. Enter the first and last date.")
     require(len(dates or period) == 2, "Send the sheet with start and end dates or use the supervisor link.")
     start, end = dates or period
     require(all(start <= d <= end for d in days), "Check work dates against the sheet period.")

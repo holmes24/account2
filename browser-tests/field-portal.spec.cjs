@@ -109,8 +109,13 @@ test('Accounts can import an offline WhatsApp QR and receive it as pending',asyn
  await box.getByRole('row').filter({hasText:'Interakt Browser'}).getByRole('button',{name:'Change'}).click();
  await page.getByRole('button',{name:'Wage sheet',exact:true}).click();
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/w2.png'});
+ // The photo shows no dates, so FieldLedger asks for them and does not guess.
  await page.getByRole('button',{name:'Save',exact:true}).click();
- await expect(box).toContainText('photo for review');
+ await expect(page.getByText('The dates on this sheet are not clear')).toBeVisible();
+ await page.getByLabel('Sheet from').fill('2026-12-14');
+ await page.getByLabel('Sheet to').fill('2026-12-20');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await expect(box).toContainText('14/12/2026 to 20/12/2026 • photo for review');
  const home=await(await req.get(path+'/api/home')).json();
  expect([home.qrs.length,home.forms[0].kind]).toEqual([0,'wage']);
 });

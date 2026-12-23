@@ -2771,6 +2771,22 @@ class SupervisorLinks(Base):
             g = json.loads(db.execute("SELECT guess FROM fs_bill WHERE supervisor=?", (sid,)).fetchone()[0])
         self.assertEqual((g["amount"], g["review_reason"]), ("", sb.MISMATCH), "A misread total is not offered")
 
+    def test_sheet_dates_that_are_half_read_are_never_guessed(self):
+        import field_interakt as wa
+        from unittest.mock import patch
+        week = ["2026-03-16", "2026-03-22"]
+        with patch.object(wa.fl, "today", return_value=date(2026, 3, 25)):
+            for text in ("Name 1603 17/03 18/03 19/03 20/03 21/03 Total\nName | 16/03 | 17/03 | 18/03 | 1903 | 43/03 | 21/03 | 22/03 | Total",
+                         "Week : 46/43/2026 to 22/03/2026\nName 16/03 17/03 18/03 19/03 20/03 21/03 Total",
+                         "Week : 16/03/2026 to 22/03/2026\nName 17/03 18/03 19/03 20/03 21/03"):
+                self.assertEqual(wa.sheet_period(text), week, text)
+            for text in ("Date m2 |o2h2. [p42 [psh2. [062", "Name 17/03 18/03 19/03", "Week : 01/03/2026 to 07/03/2026\nName 16/03 17/03 18/03 19/03 20/03",
+                         "16/03 17/03 18/03 19/03 20/03\n02/03 03/03 04/03 05/03 06/03"):
+                self.assertEqual(wa.sheet_period(text), [], text)
+        sid, _, _ = self.make("Unclear Sheet QA")
+        with self.assertRaisesRegex(ValueError, "dates on this sheet are not clear"), wa.transaction() as db:
+            wa.route(db, sid, "f" * 64, "", "2026-03-25", dict(kind="expense", data=self.picture(77), name="WhatsApp.jpg", text="EXPENSES SHEET", days=[], period=[], town=""))
+
     def test_photos_are_read_from_the_attendance_website(self):
         import field_attendance as fa
         import field_interakt as wa

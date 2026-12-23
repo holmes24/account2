@@ -79,7 +79,7 @@ function MoveForm({job,close,done}:any){
  return <Modal title={'What is this photo?'} sub={`Sent by ${job.who}. It is ${KIND[job.kind]&&job.state!=='Check'?'filed as '+KIND[job.kind].toLowerCase():'not filed yet'}.`} onClose={close}><div className="pad">
   {!/\.(pdf|xlsx)$/.test(job.name)&&<img className="wa-big" src={`/api/whatsapp-inbox/${job.id}/file`} alt={'Photo from '+job.who}/>}
   <div className="row gap wrap">{kinds.filter(([k])=>job.state==='Check'||k!==job.kind).map(([k,v])=><button key={k} className={kind===k?'primary':'soft'} aria-pressed={kind===k} onClick={()=>K(k)}>{v}</button>)}</div>
-  {sheet&&<div className="row gap wrap"><L label="Sheet from"><input type="date" value={start} onChange={e=>S(e.target.value)}/></L><L label="Sheet to"><input type="date" value={end} min={start} onChange={e=>E(e.target.value)}/></L><p className="muted small">Leave both empty to use the {kind==='wage'?'week':'expense period'} in which it was sent.</p></div>}
+  {sheet&&<div className="row gap wrap"><L label="Sheet from"><input type="date" value={start} onChange={e=>S(e.target.value)}/></L><L label="Sheet to"><input type="date" value={end} min={start} onChange={e=>E(e.target.value)}/></L><p className="muted small">Enter the first and last date written on the sheet. Leave both empty only if the dates are easy to read.</p></div>}
   <Busy label="Save" disabled={!kind||!!start!==!!end} run={async()=>{const r=await api(`whatsapp-inbox/${job.id}/move`,{kind,...(sheet?{start,end}:{})});await done(r.result)}}/>
  </div></Modal>;
 }
