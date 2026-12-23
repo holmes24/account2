@@ -166,6 +166,49 @@ def _amount(low):
     return ""
 
 
+CHECK_AMOUNT = "[Compare the amount with the photo]"
+
+
+def _without_lines(im):
+    """Black ink on white, with the ruled lines of a hand-drawn table taken out: they hide the words inside the boxes."""
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    gray = ImageOps.exif_transpose(im).convert("L")
+    gray.thumbnail((2000, 2000))
+    if max(gray.size) < 1400:
+        gray = gray.resize((gray.width * 2, gray.height * 2))
+    # Compared with the paper around it, so a shadow across the page does not turn black.
+    paper = gray.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(25))
+    ink = ImageChops.subtract(paper, gray).point(lambda v: 255 if v > 45 else 0)
+    w, h = ink.size
+    dots = ink.tobytes()
+    kept = bytearray(dots)
+    for y in range(h):
+        for run in re.finditer(b"\xff{%d,}" % max(60, w // 12), dots[y * w:(y + 1) * w]):
+            kept[y * w + run.start():y * w + run.end()] = bytes(run.end() - run.start())
+    for x in range(w):
+        for run in re.finditer(b"\xff{%d,}" % max(60, h // 12), dots[x::w]):
+            kept[x + run.start() * w:x + run.end() * w:w] = bytes(run.end() - run.start())
+    return ImageOps.invert(Image.frombytes("L", (w, h), bytes(kept)))
+
+
+def _table_text(im, text):
+    """Read a ruled receipt again without its lines, when the first reading missed the date, the item or the total."""
+    import intake
+    first = guess(text)
+    if first.get("whole_sheet") or all(first[k] for k in ("date", "category", "amount")):
+        return text
+    again = intake.tesseract_text(_without_lines(im), psm=6)
+    second = guess(again)
+    if not all(second[k] for k in ("date", "category", "amount")) or second.get("review_amount"):
+        # Not the whole receipt: use it only when it does not bring in a figure the first reading did not see.
+        return text + "\n" + again if second["amount"] in ("", first["amount"]) else text
+    if any(first[k] and first[k] != second[k] for k in ("date", "category", "amount")):
+        return text + "\n" + again + "\n" + CHECK_AMOUNT
+    # The total must be seen twice: in both readings, or beside the item as well. A rupee sign can be read as a digit.
+    seen = first["amount"] == second["amount"] or len(re.findall(r"(?<![\d.,])" + re.escape(second["amount"]) + r"(?![\d.,])", again)) > 1
+    return again if seen else again + "\n" + CHECK_AMOUNT
+
+
 def _ocr(raw, ext):
     try:
         from PIL import Image
@@ -178,7 +221,10 @@ def _ocr(raw, ext):
             im.load()
             text = intake.ocr(im)
             if re.search(r"total", text, re.I) and _amount(text.lower()):
-                return text
+                try:
+                    return _table_text(im, text)
+                except Exception:
+                    return text
             # Bills printed as tables with coloured bands: a second, black-and-white pass that keeps table rows
             # together usually reads the total line the first pass skipped. Both texts are kept for the suggestion.
             try:
@@ -187,7 +233,7 @@ def _ocr(raw, ext):
                 if max(gray.size) < 1400:
                     gray = gray.resize((gray.width * 2, gray.height * 2))
                 bw = gray.point(lambda v: 255 if v > 170 else 0)
-                return text + "\n" + intake.tesseract_text(bw, psm=4)
+                return _table_text(im, text + "\n" + intake.tesseract_text(bw, psm=4))
             except Exception:
                 return text
     except Exception:
@@ -247,7 +293,7 @@ def receipt_period(db, sup, when, *, standard=False):
 
 
 def _auto_receipt(db, u, sup, bid, text, g):
-    require(not g.get("review_amount"), "Check the suggested amount against the receipt total.")
+    require(not g.get("review_amount") and CHECK_AMOUNT not in text, "Check the suggested amount against the receipt total.")
     from datetime import date
     from decimal import Decimal
     when, category, amount = (g.get(k) for k in ("date", "category", "amount"))
@@ -256,7 +302,7 @@ def _auto_receipt(db, u, sup, bid, text, g):
     dates = list(dict.fromkeys(re.findall(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b", text)))
     require(len(dates)==1 and date(*map(int,reversed(dates[0]))).isoformat()==when, "Check receipt date.")
     require(sum(bool(re.search(pattern,text.lower())) for _,pattern in _CATS)==1, "Check category.")
-    totals = re.findall(r"(?im)^\s*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|₹)?\s*"+_NUM+r"[ |/-]*$", text)
+    totals = re.findall(r"(?im)^\s*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|[₹¥%&£€$])?\s*"+_NUM+r"[ |/-]*$", text)
     require(g.get("verified_cells") or (len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount)), "Check total.")
     require(not re.search(r"(?i)\b(qr|upi|advance|refund|balance|credit|due|paid by company)\b",text), "Check payment.")
     sid = sup["id"]

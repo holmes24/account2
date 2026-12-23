@@ -2707,6 +2707,37 @@ class SupervisorLinks(Base):
         self.assertIn("Bill received", replies[1][1])
         self.assertIn("Accounts will check", replies[2][1])
 
+    def test_ruled_receipt_is_read_without_its_lines(self):
+        import intake
+        import supervisor_bills as sb
+        from PIL import Image, ImageDraw
+        from unittest.mock import patch
+        im = Image.new("RGB", (1500, 900), (218, 212, 228))
+        draw = ImageDraw.Draw(im)
+        for y in (300, 450):
+            draw.line((20, y, 1480, y + 6), fill=(20, 30, 140), width=5)
+        draw.line((700, 300, 700, 450), fill=(20, 30, 140), width=5)
+        draw.line((300, 350, 330, 400), fill=(20, 30, 140), width=6)
+        clean = sb._without_lines(im)
+        self.assertEqual([clean.getpixel(p) for p in ((400, 302), (1000, 453), (700, 380))], [255] * 3, "The ruled lines are gone")
+        self.assertEqual(clean.getpixel((315, 375)), 0, "A pen stroke stays")
+        first = "RECEIPT\nTotal : \u00a5 39.00\n"
+        full = "RECEIPT\nDate : 22/03/2026\nWater 1 39.00 39.00\nTotal : & 39.00\n"
+        def read(one, two):
+            with patch.object(intake, "tesseract_text", return_value=two):
+                return sb._table_text(im, one)
+        self.assertEqual(read(first, full), full)
+        self.assertEqual(read(full, "never used"), full)
+        self.assertIn(sb.CHECK_AMOUNT, read(first, full.replace("39.00", "89.00")), "The two readings disagree")
+        self.assertIn(sb.CHECK_AMOUNT, read("RECEIPT", "22/03/2026\nWater 39.00\nTotal 239.00"), "Total seen only once")
+        self.assertEqual(read("RECEIPT", "Total 777"), "RECEIPT", "A lone figure from an unclear photo is not suggested")
+        sid, _, _ = self.make("Ruled Receipt QA")
+        def send(n, text):
+            with patch("supervisor_bills.read_text", return_value=text):
+                return self.ok(self.acct.post(f"/api/supervisor-links/import/{sid}", data=dict(caption="Bill"), files={"file": ("r.png", self.picture(n))}))["result"]
+        self.assertIn("added to draft", send(181, full))
+        self.assertIn("check in Bill photos", send(60, full.replace("39.00", "49.00") + sb.CHECK_AMOUNT))
+
     def test_whatsapp_number_shared_with_attendance(self):
         import hashlib
         import hmac
