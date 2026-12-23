@@ -47,7 +47,8 @@ COLUMNS = dict(source="'WhatsApp'", kind="''", ref="0", digest="''", name="''", 
 
 
 def migrate(db):
-    db.executescript(SCHEMA)
+    from field_attendance import SCHEMA as ATTENDANCE
+    db.executescript(SCHEMA + ATTENDANCE)
     have = {r["name"] for r in db.execute("PRAGMA table_info(fs_interakt_job)")}
     for name, default in COLUMNS.items():
         if name not in have:
@@ -475,7 +476,8 @@ def inbox(db, u):
     people = rows(db, """SELECT s.id,s.name,s.code,s.ulb,s.phone,coalesce(m.phone,'') whatsapp,coalesce(l.off,0) off FROM fs_supervisor s
         LEFT JOIN fs_interakt_sender m ON m.supervisor=s.id LEFT JOIN fs_link l ON l.supervisor=s.id WHERE s.archived IS NULL ORDER BY s.name COLLATE NOCASE""")
     last = db.execute("SELECT max(received) FROM fs_interakt_job WHERE source='WhatsApp'").fetchone()[0]
-    return dict(jobs=jobs, people=people, unknown=rows(db, "SELECT phone,name,last,messages FROM fs_interakt_unknown ORDER BY last DESC"),
+    from field_attendance import state
+    return dict(attendance=state(db), jobs=jobs, people=people, unknown=rows(db, "SELECT phone,name,last,messages FROM fs_interakt_unknown ORDER BY last DESC"),
                 passing=next(iter(rows(db, "SELECT url,passed,last,failed,problem FROM fs_interakt_pass")), None) if u["role"] == "Signatory" else None,
                 connected=bool(secret()), replies=bool(reply_key()), last=last, address=fl.address(db), can_set=u["role"] == "Signatory", today=fl.today().isoformat())
 

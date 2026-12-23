@@ -27,10 +27,11 @@ import httpx
 
 @asynccontextmanager
 async def lifespan(app):
-    import scanify, field_interakt
+    import scanify, field_interakt, field_attendance
     init(); stop=threading.Event()
     worker=threading.Thread(target=work,args=(stop,),daemon=True); worker.start()
     interakt=threading.Thread(target=field_interakt.work,args=(stop,),daemon=True); interakt.start()
+    attendance=threading.Thread(target=field_attendance.work,args=(stop,),daemon=True); attendance.start()
     sync=threading.Thread(target=scanify.work,args=(stop,),daemon=True); sync.start()
     try:
         yield
@@ -39,6 +40,7 @@ async def lifespan(app):
         worker.join(timeout=2)
         sync.join(timeout=2)
         interakt.join(timeout=2)
+        attendance.join(timeout=2)
 
 app=FastAPI(title="FieldLedger Accounts API",version="1.0",lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"]+([os.environ["FIELDLEDGER_HOST"]] if os.environ.get("FIELDLEDGER_HOST") else []))

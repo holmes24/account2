@@ -18,7 +18,7 @@ export function WhatsAppInbox({close,changed}:any){
   <div className="pad">
    <ErrorText e={err}/>
    {d&&<>
-    {d.connected&&d.address?<Note kind="good"><b>Set up.</b> {d.last?`Last WhatsApp message received ${stamp(d.last)}.`:'No WhatsApp message has come yet. Send one photo from a linked number to check.'}</Note>
+    {d.attendance&&!d.attendance.problem?<Note kind="good"><b>Reading from attendance.</b> Photos from linked numbers appear here within about a minute.{d.last?` Last one ${stamp(d.last)}.`:''}</Note>:d.connected&&d.address?<Note kind="good"><b>Set up.</b> {d.last?`Last WhatsApp message received ${stamp(d.last)}.`:'No WhatsApp message has come yet. Send one photo from a linked number to check.'}</Note>
      :<Note kind="warn"><b>Not connected yet.</b> Photos do not come by themselves until the company WhatsApp number is connected. You can still add a photo saved from WhatsApp by hand, and it is filed the same way.</Note>}
     <div className="row gap wrap" role="tablist">{[['messages','Messages'],['numbers','Supervisor numbers'+(missing?` · ${missing} not linked`:'')],...(d.can_set?[['setup','Connection']]:[])].map(([k,text])=>
      <button key={k} role="tab" aria-selected={tab===k} className={tab===k?'primary small':'soft small'} onClick={()=>T(k)}>{text}</button>)}<Reload load={load}/></div>
@@ -36,7 +36,7 @@ export function WhatsAppInbox({close,changed}:any){
       {key:'go',label:'',render:(j:any)=>j.can_move?<button className="soft small" onClick={()=>Move(j)}>Change</button>:null}]}/>
     </Section>}
     {tab==='numbers'&&<Numbers people={d.people} done={done}/>}
-    {tab==='setup'&&<Setup d={d} done={done}/>}
+    {tab==='setup'&&<><FromAttendance d={d} done={done}/><Setup d={d} done={done}/></>}
    </>}
    {move&&<MoveForm job={move} close={()=>Move(null)} done={async(t:string)=>{Move(null);await done(t)}}/>}
   </div>
@@ -82,6 +82,21 @@ function MoveForm({job,close,done}:any){
   {sheet&&<div className="row gap wrap"><L label="Sheet from"><input type="date" value={start} onChange={e=>S(e.target.value)}/></L><L label="Sheet to"><input type="date" value={end} min={start} onChange={e=>E(e.target.value)}/></L><p className="muted small">Leave both empty to use the {kind==='wage'?'week':'expense period'} in which it was sent.</p></div>}
   <Busy label="Save" disabled={!kind||!!start!==!!end} run={async()=>{const r=await api(`whatsapp-inbox/${job.id}/move`,{kind,...(sheet?{start,end}:{})});await done(r.result)}}/>
  </div></Modal>;
+}
+
+/* Interakt keeps sending to the attendance app; FieldLedger looks at that app's photo list and takes the linked supervisors' photos. */
+function FromAttendance({d,done}:any){
+ const [address,A]=useState('https://'),[login,N]=useState(''),[password,P]=useState('');
+ const a=d.attendance;
+ return <Section title="Read photos from the attendance website" sub="Use this when Interakt sends every message to attendance and must stay that way. FieldLedger looks once a minute and takes only photos from numbers linked here. Nothing changes in Interakt or attendance.">
+  {a&&<Note kind={a.problem?'warn':'good'}>{a.problem?<b>{a.problem}</b>:<><b>On.</b> Signed in as {a.login}. {a.looked?`Last looked ${stamp(a.looked)}.`:''} Photos taken: {a.found}.</>}</Note>}
+  <div className="row gap wrap"><L label="Attendance website"><input type="url" value={address} onChange={e=>A(e.target.value)}/></L>
+   <L label="Attendance login name"><input autoComplete="off" value={login} onChange={e=>N(e.target.value)}/></L>
+   <L label="Attendance password"><input type="password" autoComplete="new-password" value={password} onChange={e=>P(e.target.value)}/></L>
+   <Busy label={a?'Sign in again':'Start reading'} disabled={address.length<12||!login.trim()||!password} run={async()=>{const r=await api('whatsapp-inbox/attendance',{address,login,password});P('');await done(r.problem||`Signed in. ${r.found} photo${r.found===1?'':'s'} taken from today.`)}}/>
+   {a&&<Busy cls="textbtn small" label="Stop reading" run={async()=>{await api('whatsapp-inbox/attendance',{stop:true});await done('Stopped reading from attendance.')}}/>}</div>
+  <p className="muted small">The password is used once and is not saved. Only photos come this way, not Excel files. The supervisor's number must not be registered for attendance.</p>
+ </Section>;
 }
 
 function Setup({d,done}:any){

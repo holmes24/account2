@@ -2771,6 +2771,54 @@ class SupervisorLinks(Base):
             g = json.loads(db.execute("SELECT guess FROM fs_bill WHERE supervisor=?", (sid,)).fetchone()[0])
         self.assertEqual((g["amount"], g["review_reason"]), ("", sb.MISMATCH), "A misread total is not offered")
 
+    def test_photos_are_read_from_the_attendance_website(self):
+        import field_attendance as fa
+        import field_interakt as wa
+        from unittest.mock import patch
+        sid, _, _ = self.make("Attendance Reader QA")
+        self.ok(self.acct.post(f"/api/supervisor-links/interakt/{sid}", json=dict(phone="919999000078")))
+        token, real, asked, refuse = "a" * 40 + ".b.c", httpx.Client, [], []
+        def record(event, phone, **more):
+            return dict(dict(event_id=event, sender_phone=phone, media_url=f"https://example.org/{event}.jpg", caption="", received_at_utc="2026-03-25T05:00:00"), **more)
+        listed = [record("at-1", "919999000078", caption="Bill"), record("at-2", "918888800000"), record("at-3", "919999000078", media_url=None)]
+        def site(request):
+            asked.append((request.method, request.url.path))
+            if request.url.path == "/api/auth/login":
+                good = json.loads(request.content) == dict(username="office", password="right-one")
+                return httpx.Response(200, json=dict(access_token=token)) if good else httpx.Response(401)
+            if refuse or request.headers["authorization"] != "Bearer " + token:
+                return httpx.Response(401)
+            if "include_coordinator_attendance" in request.url.params:
+                return httpx.Response(403)
+            return httpx.Response(200, json=dict(records=listed))
+        def start(who, password, address="https://attendance.example.org/login"):
+            return who.post("/api/whatsapp-inbox/attendance", json=dict(address=address, login="office", password=password))
+        with patch.object(fa, "client", side_effect=lambda: real(transport=httpx.MockTransport(site))), patch.object(wa, "fetch", return_value=self.picture(35)), \
+                patch("supervisor_bills.read_text", return_value="Demo\nDate: 24/03/2026\nXerox\nTotal: 45.00"):
+            self.assertEqual(start(self.acct, "right-one").status_code, 400)
+            self.assertEqual(start(self.sig, "wrong").status_code, 400)
+            self.assertEqual(start(self.sig, "right-one", "http://attendance.example.org").status_code, 400)
+            self.assertEqual(self.ok(start(self.sig, "right-one"))["found"], 1, "Only the linked number's photo")
+            self.assertEqual(fa.look()["found"], 0, "Taken only once")
+            for _ in range(80):
+                jobs = [j for j in self.ok(self.acct.get("/api/whatsapp-inbox"))["jobs"] if j["supervisor"] == sid]
+                if jobs and jobs[0]["state"] == "Received":
+                    break
+                time.sleep(.1)
+            self.assertEqual([(j["kind"], "added to draft" in j["result"]) for j in jobs], [("bill", True)])
+            box = self.ok(self.acct.get("/api/whatsapp-inbox"))
+            self.assertEqual((box["attendance"]["found"], box["attendance"]["problem"]), (1, ""))
+            self.assertNotIn("918888800000", json.dumps(box), "Attendance staff never show here")
+            refuse.append(1)
+            self.assertIn("sign in again", fa.look()["problem"])
+            self.assertEqual({m for m, p in asked if p != "/api/auth/login"}, {"GET"}, "It only looks")
+            kept = b"".join(f.read_bytes() for f in (fa.DATA / "secrets").iterdir())
+            self.assertNotIn(b"right-one", kept)
+            self.assertNotIn(token, json.dumps(box))
+            self.ok(self.sig.post("/api/whatsapp-inbox/attendance", json=dict(stop=True)))
+            self.assertIsNone(self.ok(self.acct.get("/api/whatsapp-inbox"))["attendance"])
+            self.assertFalse(fa.PASS_FILE.exists())
+
     def test_whatsapp_number_shared_with_attendance(self):
         import hashlib
         import hmac
