@@ -246,6 +246,25 @@ class Workflows(unittest.TestCase):
         self.assertEqual(book.active["B19"].value,"Checked fixture attendance")
         with connect() as db:self.assertEqual(db.execute("SELECT COUNT(*) FROM payment").fetchone()[0],payments_before)
 
+    def test_changed_balances_require_fresh_batch(self):
+        cid=self.claim(category="Stale batch")
+        self.authorize(cid)
+        draft=dict(name="Stale batch",claims=[cid])
+        bid=self.api.post("/api/payment-batches",json=draft).json()["id"]
+        url=f"/api/payment-batches/{bid}"
+        for version,status in enumerate(["Pending Verification","Verified","Awaiting Approval"],1):
+            self.api.post(url,json=dict(status=status,version=version)).raise_for_status()
+        self.put("payments",type="Company QR",person=self.worker,date="2026-08-18",amount="10.01",
+                 ref="BATCH-DRIFT",purpose="Already paid",claim=cid)
+        result=self.api.post(url,json=dict(status="Approved",version=4))
+        self.assertEqual(result.status_code,400)
+        self.assertIn("changed after batching",result.text)
+        batch=next(b for b in self.api.get("/api/state").json()["batches"] if b["id"]==bid)
+        self.assertTrue(batch["stale"])
+        self.assertEqual((batch["status"],batch["remaining"]),("Awaiting Approval","15.04"))
+        self.api.post(url,json=dict(status="Rejected",version=4,note="Regroup updated amount")).raise_for_status()
+        self.api.post("/api/payment-batches",json=draft).raise_for_status()
+
     def test_payment_batch_approval_and_partial_settlement(self):
         cid=self.claim(category="Batch fixture")
         self.authorize(cid)
@@ -278,12 +297,28 @@ class Workflows(unittest.TestCase):
     def test_recovery_requires_review_and_actual_company_payment(self):
         cid=self.claim(category="Recovery fixture",gross="24.95")
         self.authorize(cid)
+        bid=self.api.post("/api/payment-batches",json=dict(name="Excess",claims=[cid])).json()["id"]
+        for version,status in enumerate(["Pending Verification","Verified","Awaiting Approval","Approved","Payment Processing"],1):
+            self.api.post(f"/api/payment-batches/{bid}",json=dict(status=status,version=version)).raise_for_status()
         pid=self.put("payments",type="Company QR",person=self.worker,date="2026-08-18",amount="25.00",ref="EXCESS-5P",purpose="Confirmed transfer fixture")
         allocation=dict(claim=cid,payment=pid,amount="25.00")
         self.assertEqual(self.api.post("/api/records/allocations",json=allocation).status_code,400)
         self.put("allocations",**allocation,confirm_recovery=True,source=self.doc,note="Both amounts verified from transaction")
         c=self.get(cid)
         self.assertEqual((c["stage"],c["balance"],c["recoverable"]),("Recovery due","-0.05","0.05"))
+        batch=next(b for b in self.api.get("/api/state").json()["batches"] if b["id"]==bid)
+        self.assertEqual((batch["payment_status"],batch["recovery"]),("Recovery due","0.05"))
+        query="?ulb=Fixture%20ULB&start=2026-08-18&end=2026-08-18"
+        data=self.api.get("/api/reports/open-balances"+query).json()["rows"]
+        row=next(r for r in data if r[0]==f"FL-{cid:05d}")
+        self.assertEqual(row[6:],["24.95","25.00","0","0.05"])
+        dash=self.api.get("/api/dashboard"+query).json()
+        self.assertEqual(sum(Decimal(r[9]) for r in data), Decimal(dash["recovery_due"]))
+        self.assertEqual(sum(Decimal(r[8]) for r in data), Decimal(next(m["value"] for m in dash["metrics"] if m["key"]=="approved_payable")))
+        from openpyxl import load_workbook
+        book=load_workbook(io.BytesIO(self.api.get("/api/reports/open-balances"+query+"&format=xlsx").content))
+        xrow=next(r for r in book.active.values if r[0]==row[0])
+        self.assertEqual(xrow[6:],(24.95,25,0,0.05))
 
     def test_rejected_and_held_lines_retain_original(self):
         cid=self.put("claims",kind="Expenses",person=self.worker,ulb="Fixture ULB",title="Split review",

@@ -295,7 +295,9 @@ def build_v2_router(user):
             for c in wc.listing(db, u, status="Approved"):
                 p = pay.get(str(c["id"])) or {}
                 paid = Decimal(str(p.get("paid_amount") or 0))
-                total = Decimal(str(c["total"]))
+                if p.get("linked") and not p["payees"]:
+                    continue
+                total = Decimal(str(p.get("direct_amount", c["total"])))
                 out.append(Payable(key=f"wage-{c['id']}", type="wage", id=c["id"], title=f"{c['wage_type']} · WC-{c['id']:05d}", who=c["ulb"],
                                    period_from=c["period_from"], period_to=c["period_to"], approved=fmt(total), paid=fmt(paid),
                                    left=fmt(max(total - paid, Decimal(0))), state=p.get("state") or "Unpaid"))

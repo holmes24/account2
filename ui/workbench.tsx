@@ -3,7 +3,9 @@ import {ArrowDownUp,Search,RefreshCw} from 'lucide-react';
 import {api,money} from './lib';
 
 export const ddmmyyyy=(d?:string|null)=>{if(!d)return '—';const s=String(d).slice(0,10);const m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:s};
-export const stamp=(d?:string|null)=>d?ddmmyyyy(d)+(String(d).length>10?' '+String(d).slice(11,16):''):'—';
+/** A stored time is UTC. It is always shown in Indian time, for example 16/11/2026 10:30 am. */
+export const stamp=(d?:string|null)=>{if(!d)return '—';const s=String(d);if(s.length<=10)return ddmmyyyy(s);const t=new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s)?s:s.replace(' ','T')+'Z');
+ return isNaN(t.getTime())?ddmmyyyy(s):t.toLocaleString('en-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).replace(',','')};
 export const inr=(v:any)=>v===null||v===undefined||v===''?'—':money(v);
 /** An amount that may be minus: shown in red with the sign, with an optional short note under it. */
 export const Signed=({v,note}:any)=>Number(v)<0?<b className="nowrap" style={{color:'#b42318'}}>− {inr(String(v).replace('-',''))}{note&&<small style={{fontWeight:400}}>{note}</small>}</b>:<>{inr(v)}</>;
@@ -19,6 +21,7 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
  const [data,setData]=useState<T|null>(null),[error,setError]=useState('');
  const request=React.useRef(0);
  const current=React.useRef(path);
+ const loaded=React.useRef<string|null>(null);
  const load=async()=>{
   const url=current.current;
   if(!url)return;
@@ -26,15 +29,16 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
   setError('');
   try{
    const value=await api(url);
-   if(request.current===id)setData(value);
+   if(request.current===id){loaded.current=url;setData(value)}
   }catch(e:any){if(request.current===id)setError(e.message)}
  };
  useEffect(()=>{
+  if(!path||loaded.current!==path)setData(null);
   current.current=path;
   void load();
   return ()=>{current.current=null;request.current++};
  },[path,...deps]);
- return [data,error,load];
+ return [path&&loaded.current===path?data:null,error,load];
 }
 
 export type Col={key:string,label:string,render?:(row:any)=>any,num?:boolean,money?:boolean,date?:boolean,cls?:(row:any)=>string};

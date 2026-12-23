@@ -52,6 +52,9 @@ test('merchant inbox confirms an external payment and allocates a partial amount
     lines:[{date:'2026-12-02',description:'Print shop',amounts:{Xerox:'50'}}]
   }})).json();
   const sheet=async()=> (await page.request.get(url+'/'+id)).json();
+  // Other tests leave QRs of their own supervisors in this shared workspace. This test counts QRs, so clear those first.
+  for(const old of (await (await page.request.get('/api/qr-inbox')).json()).items)
+    expect((await page.request.post('/api/qr-inbox/'+old.id+'/dismiss',{data:{reason:'Left by another test'}})).ok()).toBe(true);
   await page.goto('/#Expenses');
   await page.getByRole('button',{name:'QR payments',exact:true}).click();
   await page.getByRole('button',{name:'All dates',exact:true}).click();

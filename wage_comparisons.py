@@ -222,7 +222,7 @@ def compute(db, p, *, historical=False):
                 names = {norm(i["actual_name"]) for i in identity}
                 staff_names = re.split(r"\s*&\s*|\s+[x×]\s+", actual, flags=re.I)
                 if norm(actual) not in names and not all(norm(n) in names for n in staff_names):
-                    issues.append(f"Identity not confirmed: Scanify ID {qr} belongs to {scanify_name}; field sheet names {actual}. Confirm the mapping in Scanify Data.")
+                    issues.append(f"Identity not confirmed: Scanify ID {qr} belongs to {scanify_name}; field sheet names {actual}. Confirm the link under Scanify counts.")
         else:
             if qr is not None:
                 require(qr not in seen_ids, f"Row {pos}: Scanify ID {qr} is already used on another row.")
@@ -410,7 +410,7 @@ def create(db, u, p):
                  pcs=pcs, note=clean(p.get("note"), 1000), author=u["id"], created=stamp, modified=stamp, **_header(result))
     _store(db, cid, result)
     audit(db, u["id"], "Saved wage comparison", "wage_comparison", cid,
-          f"{result['ulb']} {result['period_from']}..{result['period_to']} · {len(result['lines'])} rows · Rs.{result['total']}")
+          f"{result['ulb']} {result['period_from']}..{result['period_to']} · {len(result['lines'])} row{'' if len(result['lines']) == 1 else 's'} · Rs.{result['total']}")
     return cid
 
 
@@ -492,6 +492,23 @@ def _verify_unchanged(db, c):
     return fresh
 
 
+def _check_replacement(db, original):
+    # A draft can stay open while Accounts settles the original. Check again
+    # inside the same write transaction that approves the replacement.
+    require(original["status"] in {"Submitted", "Coordinator confirmed", "Approved"},
+            "The original comparison is no longer eligible for replacement.")
+    if original["revises"]:
+        parent = one(db, "SELECT status FROM wage_comparison WHERE id=?", (original["revises"],))
+        require(parent["status"] == "Revised",
+                "An earlier revision is still open. Return the current sheet to draft and edit it.")
+    require(not db.execute("SELECT 1 FROM wage_payment WHERE comparison=? AND reversed IS NULL LIMIT 1",
+                           (original["id"],)).fetchone(),
+            "This wage sheet has recorded payments. Reconcile them before replacing it.")
+    require(not db.execute("""SELECT 1 FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line
+                              WHERE l.comparison=? AND y.claim IS NOT NULL LIMIT 1""", (original["id"],)).fetchone(),
+            "This wage sheet has linked claims. Resolve corrections through those claims.")
+
+
 def action(db, u, cid, p):
     c = one(db, "SELECT * FROM wage_comparison WHERE id=?", (cid,))
     require(str(c["version"]) == str(p.get("version")), "This comparison changed. Reopen it before continuing.")
@@ -521,9 +538,14 @@ def action(db, u, cid, p):
         import review_flow
         review_flow.require_stage(db, review_flow.WAGE, cid, review_flow.SIGN)
         _verify_unchanged(db, c)
+        if c["revises"]:
+            _check_replacement(db, one(db, "SELECT * FROM wage_comparison WHERE id=?", (c["revises"],)))
         db.execute("UPDATE wage_comparison SET status='Approved',approved_by=?,approved=?,approve_note=? WHERE id=?", (u["id"], stamp, note, cid))
         if c["revises"]:
-            db.execute("UPDATE wage_comparison SET status='Revised',closed_reason=? WHERE id=? AND status='Approved'", (f"Replaced by comparison {cid}", c["revises"]))
+            reason = f"Replaced by comparison {cid}"
+            db.execute("UPDATE wage_comparison SET status='Revised',closed_reason=?,version=version+1 WHERE id=?",
+                       (reason, c["revises"]))
+            audit(db, u["id"], "Comparison replaced", "wage_comparison", c["revises"], reason)
     elif act == "Return":
         finance(u)
         require(c["status"] in {"Submitted", "Coordinator confirmed"} and note, "Give the reason for returning this comparison to draft.")
@@ -539,8 +561,7 @@ def action(db, u, cid, p):
     elif act == "Revise":
         finance(u)
         require(c["status"] in {"Submitted", "Coordinator confirmed", "Approved"} and note, "Explain why the comparison needs a revision.")
-        require(not db.execute("SELECT 1 FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line WHERE l.comparison=? AND y.claim IS NOT NULL", (cid,)).fetchone(),
-                "Wage claims were created from this comparison. Reject or adjust those claims first.")
+        _check_replacement(db, c)
         require(not db.execute("SELECT 1 FROM wage_comparison WHERE revises=? AND status IN ('Draft','Submitted','Coordinator confirmed')", (cid,)).fetchone(),
                 "An open revision already exists.")
         fields = {k: c[k] for k in ("ulb", "app_id", "period_from", "period_to", "wage_type", "accounts_source", "snapshot", "accounts_doc", "field_doc",
@@ -575,6 +596,9 @@ def create_claims(db, u, cid, p):
     for line in c["lines"]:
         for payee in line["payees"]:
             if payee["claim"]:
+                continue
+            if db.execute("SELECT 1 FROM wage_payment WHERE payee=? AND reversed IS NULL", (payee["id"],)).fetchone():
+                skipped.append(f"{payee['name']} is already paid on this sheet")
                 continue
             if not payee["person"]:
                 skipped.append(f"{payee['name']} has no linked team member")

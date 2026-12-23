@@ -38,7 +38,7 @@ test('accounts workspace, wage navigation and claim analytics', async ({ page, r
   await expect(lines.getByText('Pending original receipt',{exact:false}).first()).toBeVisible();
   await expect(lines.getByText('Receipt already filed',{exact:false})).toHaveCount(0);
   await review.getByRole('button',{name:'All lines (2)'}).click();
-  await review.getByRole('button',{name:/^Line 2 ·/}).click();
+  await review.getByRole('group',{name:'Choose a date'}).getByRole('button').nth(1).click();
   await expect(review.getByLabel('Description, line 2')).toHaveValue('Receipt already filed');
   const second = await page.request.post('/api/supervisor-expenses', { data: {
     new_supervisor: {name:'Audit fixture', pc_name:'Second coordinator', ulb:'Second ULB'},

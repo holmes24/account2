@@ -258,7 +258,8 @@ def _sheet_rows(db, u, cid, remark=""):
             hm, sl, dd = val("h", "m"), val("s", "l"), val("d")
         units = line["days"] if line["basis"] in ("Per day", "Per FE unit") else line["accepted_total"]
         qty = _num(units) if units not in (None, "") else ""
-        for i, y in enumerate(line["payees"]):
+        direct = [y for y in line["payees"] if not y["claim"]]
+        for i, y in enumerate(direct):
             b = banks[y["id"]]
             paid = bool(b["payment"])
             holder = (b["paid_holder"] if paid else b["holder"]) or ""
@@ -598,6 +599,7 @@ def bank_sheet(db, u, cid, paid_from="", remark=""):
     status = one(db, "SELECT status FROM wage_comparison WHERE id=?", (cid,))["status"]
     require(status == "Approved", "Approve the comparison before preparing its bank payment sheet.")
     c, items = _sheet_rows(db, u, cid, remark)
+    require(items, "Use the linked wage claims for payment.")
     missing = [x["staff"] for x in items if x["missing"]]
     require(not missing, "Add bank details for: " + ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else ""))
     raw, total, n = _write(f"{c['wage_type'].upper()} - BANK PAYMENT SHEET",
@@ -624,6 +626,8 @@ def period_sheet(db, u, start, end, wage_type="", paid_from="", remark="", unpai
     extra = wr.wage_sheet_group(db, u, start, end, unpaid_only) if wage_type in ("", "Regular wages") else None
     require(ids or extra, "No approved wage sheets have a work period inside these dates.")
     groups = [_sheet_rows(db, u, i, remark) for i in ids]
+    groups = [g for g in groups if g[1]]
+    require(groups or extra, "Use the linked wage claims for payment.")
     if unpaid_only:
         groups = [(c, [r for r in items if not r["paid"]]) for c, items in groups]
         groups = [g for g in groups if g[1]]

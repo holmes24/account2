@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: fieldledger-accounts
+    runtime: docker
+    branch: codex/account-enhancement
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    dockerCommand: python render_start.py
+    healthCheckPath: /api/session
+    disk:
+      name: ledger
+      mountPath: /var/lib/fieldledger
+      sizeGB: 1
+    envVars:
+      - key: INITIAL_OWNER_PASSWORD
+        sync: false

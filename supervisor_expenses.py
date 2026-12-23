@@ -166,6 +166,8 @@ def sync_all(db):
             db.execute("UPDATE fs_supervisor SET code=? WHERE id=?", (f"FS-{sid:04d}", sid))
     for r in rows(db, "SELECT id FROM fs_pc"):
         _sync_pc(db, r["id"])
+    # A person can have a coordinator that was never typed on their supervisor record. Keep it, so a restart does not clear it.
+    db.execute("UPDATE fs_supervisor SET pc=(SELECT c.id FROM person p JOIN fs_pc c ON c.person=p.pcs WHERE p.id=fs_supervisor.person) WHERE pc IS NULL AND person IS NOT NULL")
     for r in rows(db, "SELECT id FROM fs_supervisor"):
         _sync_sup(db, r["id"])
 
@@ -821,7 +823,7 @@ def checks(db, s):
             provisional = provisional or bool(r.get("provisional"))
             issues = [_plain(i) for i in r["issues"] if not i.startswith("Supporting bill") and not i.startswith("No confirmed")]
             if r["rule"] and not r.get("policy"):
-                issues.append(f"No {category.lower()} rule set up yet in Rate master, so this was not checked.")
+                issues.append(f"No {category.lower()} limit set yet under Expense limits, so this was not checked.")
             if code == "petrol_per_km" and d.get("km") and d.get("tracko_km") and Decimal(d["km"]) != Decimal(d["tracko_km"]):
                 gap = Decimal(d["km"]) - Decimal(d["tracko_km"])
                 issues.append(f"Supervisor wrote {d['km']} km, Tracko shows {d['tracko_km']} km (difference {fmt(gap)} km)."
@@ -829,7 +831,7 @@ def checks(db, s):
             elif code == "petrol_per_km" and d.get("pay_km"):
                 issues.append(f"Paid on {d['pay_km']} km as instructed: {d.get('km_note', '')}.")
             if code == "petrol_per_km" and not pay_km:
-                issues = ["Km not entered, so petrol can't be checked against the per-km rate. Press “Correct this sheet” and type the km in the Km box under the Petrol amount."]
+                issues = ["Km not entered, so petrol can't be checked against the per-km rate. Type the km in the Km box under the Petrol amount."]
             if code == "auto_band_chart" and "qr" not in mode:
                 issues.append(_plain("QR payment is preferred for auto charges."))
             if code == "room_accessory" and r.get("policy"):
@@ -929,7 +931,9 @@ def listing(db, u, search="", pc="", supervisor="", ulb="", start="", end="", pa
         x["open_uploads"] = db.execute("SELECT count(*) FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status='Open'",
                                        (x["supervisor"], x["period_start"], x["period_end"])).fetchone()[0]
     if page is not None:
-        return dict(items=out, count=count, page=page)
+        # Say so when the list is empty only because of the dates chosen.
+        others = 0 if count or not (start or end) else listing(db, u, search, pc, supervisor, ulb, page=0, archived=archived)["count"]
+        return dict(items=out, count=count, page=page, any_dates=others)
     return out
 
 
@@ -1451,7 +1455,7 @@ def _final_item(x):
     return dict(origin=origin, date=x["date"], category=x["category"], amount=value,
                 description=(x["recorded"] or {}).get("description") or (x["uploaded"] or {}).get("description") or "",
                 payment_mode=(x["recorded"] or {}).get("payment_mode") or (x["uploaded"] or {}).get("payment_mode") or "", note=note,
-                details=(x["recorded"] or {}).get("details") or {})
+                details=(x["recorded"] or x["uploaded"]).get("details") or {})
 
 
 def _sum_by_category(items):
@@ -1461,14 +1465,23 @@ def _sum_by_category(items):
     return {k: fmt(v) for k, v in t.items()}, fmt(sum(t.values(), Decimal(0)))
 
 
-def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
+def untouched(rows_):
+    """No accountant decision yet: only the choices the comparison filled in by itself."""
+    return all(not r["decision"] or (r["decision"] == {"choice": "keep"} and r["kind"] == "Match")
+               or (r["decision"] == {"choice": "exclude"} and (r["kind"] == "Outside period" or (r["recorded"] or {}).get("protected")))
+               for r in rows_)
+
+
+def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw, items=None, replace=False):
+    """items: rows already read (a sheet filled on the supervisor's phone). replace: a supervisor may send the sheet
+    again until Accounts decide something on it."""
     supervisor = submission_owner(db, u, supervisor)
     import hashlib
     from database import DATA
     sup = _supervisor(db, int(supervisor))
     period = _period(dict(period_start=period_start, period_end=period_end))
     require(raw, "The file is empty.")
-    items = parse_sheet(raw)
+    items = parse_sheet(raw) if items is None else items
     digest = hashlib.sha256(raw).hexdigest()
     (DATA / "files").mkdir(parents=True, exist_ok=True)
     path = DATA / "files" / digest
@@ -1477,8 +1490,12 @@ def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
     found = _find_sheet(db, sup["id"], *period)
     if u["role"] == "FS":
         require(all(period[0] <= x["date"] <= period[1] for x in items), "Check the sheet dates against the selected period.")
-        require(not db.execute("SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
-                               (supervisor, *period)).fetchone(), "Already submitted. Contact Accounts for a correction.")
+        earlier = rows(db, "SELECT id,status,rows FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
+                       (supervisor, *period))
+        require(not earlier or (replace and all(e["status"] == "Open" and untouched(json.loads(e["rows"])) for e in earlier)),
+                "Already submitted. Contact Accounts for a correction.")
+        for e in earlier:
+            db.execute("UPDATE fs_upload SET status='Replaced' WHERE id=?", (e["id"],))
     sheet_id = found["id"] if found else None
     if sheet_id:
         unlocked(_sheet_row(db, sheet_id))
@@ -1521,6 +1538,10 @@ def upload_detail(db, u, uid):
         external = lambda items: {(r["line"], r["category"]): r for r in items if r.get("source")}
         current = _period_records(db, x["supervisor"], (x["period_start"], x["period_end"]), x["sheet"])
         x["stale"] = external(rec) != external(current)
+    photos = sorted({p for r in x["items"] for p in r.get("photos") or []})
+    x["photos"] = {r["id"]: r for r in rows(db, "SELECT id,name,status,sheet FROM fs_bill WHERE id IN (%s)" % ",".join("?" * len(photos)), photos)}
+    sent = db.execute("SELECT id,note FROM fs_form WHERE upload=?", (uid,)).fetchone()
+    x["from_link"], x["returned_note"] = bool(sent), sent["note"] if sent else ""
     x["categories"] = CATEGORIES
     x["ulb"] = (_sheet_row(db,x["sheet"]) if x["sheet"] else _supervisor(db,x["supervisor"]))["ulb"]
     registered = {}
@@ -1651,6 +1672,7 @@ def settle(db, u, uid, p):
         sheet_id = add_bill(db, u, dict(supervisor=x["supervisor"], period_start=x["period_start"], period_end=x["period_end"],
                                          bill=f"Upload #{uid}", overlap="separate", lines=lines))["id"]
     s = _sheet_row(db, sheet_id)
+    _file_photos(db, u, x, groups, sheet_id)
     summary = dict(upload=uid, file=x["file_name"], counts=x["counts"],
                    settled=[dict(kind=r["kind"], date=r["date"], category=r["category"], recorded=(r["recorded"] or {}).get("amount"),
                                  uploaded=(r["uploaded"] or {}).get("amount"), decision=r["decision"]) for r in x["rows"] if r["kind"] != "Match"],
@@ -1662,6 +1684,24 @@ def settle(db, u, uid, p):
     return dict(sheet=sheet_id, total=x["final_total"])
 
 
+def _file_photos(db, u, x, groups, sheet_id):
+    """Bill photos sent with the supervisor's sheet go onto the saved lines; photos of left-out rows are marked so."""
+    known = {g["id"] for g in groups.values() if g["id"]}
+    new = [r[0] for r in db.execute("SELECT id FROM fs_expense_line WHERE sheet=? ORDER BY id", (sheet_id,)) if r[0] not in known]
+    line_of = {origin: g["id"] for origin, g in groups.items() if g["id"]}
+    # New lines were saved in date order, the same order as the groups without a line of their own.
+    line_of.update(zip([o for o, g in sorted(groups.items(), key=lambda p: p[1]["date"]) if not g["id"]], new))
+    for r in x["rows"]:
+        final = _final_item(r)
+        for bid in (r["uploaded"] or {}).get("photos") or []:
+            if final:
+                db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
+                           (sheet_id, line_of[final["origin"]], "Sent with the supervisor's expense sheet", u["id"], now(), bid))
+            else:
+                db.execute("UPDATE fs_bill SET status='Not added',note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
+                           ("Left out when the supervisor's sheet was compared", u["id"], now(), bid))
+
+
 def upload_file(db, u, uid):
     reader(u)
     from database import DATA
@@ -1669,8 +1709,16 @@ def upload_file(db, u, uid):
     return DATA / "files" / x["digest"], x["file_name"]
 
 
+def by_day(lines):
+    """The lines of each date together, in date order."""
+    days = {}
+    for x in lines:
+        days.setdefault(x["date"], []).append(x)
+    return list(days.items())
+
+
 def print_html(db, u, sheet_id):
-    """The sheet as a printable page laid out like the paper form: header, one row per bill line with the red cuts,
+    """The sheet as a printable page laid out like the paper form: header, one column per day with the red cuts,
     the settlement at the foot and signature boxes. Same figures as the Excel download."""
     from html import escape
     s = detail(db, u, sheet_id)
@@ -1687,10 +1735,12 @@ def print_html(db, u, sheet_id):
         ("Submitted on", _ddmm(s["submitted_on"]) or "—"), ("Received in office", _received(s)), ("Last paid expense", last_txt)])
     tables = []
     labels = {name: (english, hindi) for name, english, hindi in expense_format.HEADS.values()}
-    for offset in range(0, len(s["lines"]), 10):
-        entries = s["lines"][offset:offset + 10]
-        dates = "".join(f"<th>{_ddmm(x['date'])}</th>" for x in entries)
-        descriptions = "".join(f"<td>{e(x['description'])}</td>" for x in entries)
+    all_days = by_day(s["lines"])
+    for offset in range(0, len(all_days), 10):
+        days = all_days[offset:offset + 10]
+        entries = [x for _, day in days for x in day]
+        dates = "".join(f"<th>{_ddmm(when)}</th>" for when, _ in days)
+        descriptions = "".join("<td>" + "<br>".join(e(x["description"]) + (f" ({rs(x['total'])})" if len(day) > 1 else "") for x in day) + "</td>" for _, day in days)
         body = []
         for category in cats:
             if not any(category in line["amounts"] for line in entries):
@@ -1698,21 +1748,25 @@ def print_html(db, u, sheet_id):
             english, hindi = labels.get(category, (category, ""))
             cells = []
             subtotal = Decimal(0)
-            for line in entries:
-                value = line["amounts"].get(category)
-                subtotal += Decimal(value or 0)
-                cut = line["details"].get("cuts", {}).get(category)
+            for _, day in days:
+                value = sum(Decimal(x["amounts"].get(category) or 0) for x in day)
+                subtotal += value
+                cut = sum(Decimal(x["details"].get("cuts", {}).get(category) or 0) for x in day)
                 less = f"<br><span class=cut>less {rs(cut)}</span>" if cut else ""
                 cells.append(f"<td class=n>{rs(value) if value else ''}{less}</td>")
             body.append(f"<tr><th>{e(english)}<br><small>{e(hindi)}</small></th>{''.join(cells)}<td class=n>{rs(subtotal)}</td></tr>")
         notes = []
-        for line in entries:
-            details = line["details"]
-            faulty = details.get("bill_faulty", {}).get("reason")
-            parts = [payment_summary(line), line["note"], details.get("cut_reason"), details.get("narration"),
-                     "FAULTY BILL: " + faulty if faulty else ""]
-            notes.append("<td>" + e("; ".join(filter(None, parts))) + "</td>")
-        totals = "".join(f"<td class=n>{rs(x['total'])}</td>" for x in entries)
+        for _, day in days:
+            said = []
+            for line in day:
+                details = line["details"]
+                faulty = details.get("bill_faulty", {}).get("reason")
+                parts = "; ".join(filter(None, [payment_summary(line), line["note"], details.get("cut_reason"), details.get("narration"),
+                                                "FAULTY BILL: " + faulty if faulty else ""]))
+                if parts:
+                    said.append(e((line["description"] + ": " if len(day) > 1 and line["description"] else "") + parts))
+            notes.append("<td>" + "<br>".join(said) + "</td>")
+        totals = "".join(f"<td class=n>{rs(sum(Decimal(x['total']) for x in day))}</td>" for _, day in days)
         total = sum(Decimal(x["total"]) for x in entries)
         tables.append(f"""<table class=lines><thead><tr><th>Date / तारीख</th>{dates}<th>Total</th></tr>
             <tr><th>Details of expenses</th>{descriptions}<td></td></tr></thead><tbody>{''.join(body)}

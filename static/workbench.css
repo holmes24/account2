@@ -184,6 +184,7 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
 .matrix-scroll thead{top:0;box-shadow:0 2px 5px #183e3914}
 .matrix-scroll tfoot{bottom:0}
 .matrix-scroll thead tr>*,.matrix-scroll tfoot tr>*{background:#144d4b;color:white}
+.matrix-scroll :is(thead,tfoot) tr>:first-child{background:#144d4b}
 .matrix-scroll small{display:block;margin-top:2px;font-size:12px;font-weight:400;opacity:.78}
 .matrix-scroll :is(input:not([type=checkbox]),textarea){min-width:0;width:100%;padding:6px 7px;background:white;border:1px solid #d5e1e0;border-radius:5px;color:#183839;font:inherit;font-weight:400;box-sizing:border-box}
 .matrix-scroll textarea{resize:vertical;display:block}
@@ -358,3 +359,10 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
 .qri-picker .qri-payment input[inputmode=decimal]{text-align:right}
 .match-payments .qri-payment{min-width:122px}
 .qri-option label:has(input[type=checkbox]){display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+
+/* Full sheet: several expenses of one day in one column */
+.matrix-scroll .day-entry+.day-entry{margin-top:6px;padding-top:6px;border-top:1px dashed #b9cfcb}
+.matrix-scroll .day-what{display:flex;align-items:center;gap:6px;text-align:left}
+.matrix-scroll .day-what>:first-child{flex:1}
+.matrix-scroll .day-what b{white-space:nowrap;font-size:12px}
+.day-expenses{align-items:center}.day-expenses>span{font-size:13px;color:#51626b;white-space:nowrap}

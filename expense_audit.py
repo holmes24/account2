@@ -106,7 +106,7 @@ def check_line(db, c, line, km):
         inputs["payer"] = ""
     result = policies.evaluate(db, inputs)
     if result["policy"] is None and result["rule"] and result["eligible"] is None:
-        result["issues"].append("A Signatory can confirm the dated rates under Rate master.")
+        result["issues"].append("A Signatory can confirm the dated rates under Expense limits.")
     if company_paid:
         result["issues"].append("Match the company payment in Payments. Its allocation offsets this sheet separately.")
     result["issues"] += policies.duplicate_bills(db, c["id"], line)

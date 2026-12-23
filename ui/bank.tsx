@@ -45,7 +45,11 @@ export const bankLabel=(b:any)=>`${b.name} · ${b.bank?b.bank+' · ':''}····
 
 /** Add new bank details. The account holder may be a friend or family member of the employee. */
 export function BankForm({initial={},onSaved,cancel,person='worker'}:any){
- const [f,F]=useState<any>({name:'',account_no:'',ifsc:'',bank:'',employee_name:'',emp_code:'',ulb:'',source:'Scanify',relation:'',pc_name:'',phone:'',note:'',...initial});
+ const [f,F]=useState<any>({account_no:'',ifsc:'',bank:'',employee_name:'',emp_code:'',ulb:'',source:'Scanify',relation:'',pc_name:'',phone:'',note:'',...initial,name:initial.name||initial.employee_name||''});
+ const [customHolder,setCustomHolder]=useState(!!initial.name&&initial.name!==initial.employee_name);
+ const changeEmployee=(employee_name:string,details={})=>{
+  F({...f,...details,employee_name,name:customHolder?f.name:employee_name});
+ };
  const [ulbList,setUlbs]=useState<string[]>([]);
  const set=(k:string)=>(e:any)=>F({...f,[k]:e.target.value});
  const differs=f.employee_name&&f.name&&f.employee_name.trim().toLowerCase()!==f.name.trim().toLowerCase();
@@ -53,9 +57,13 @@ export function BankForm({initial={},onSaved,cancel,person='worker'}:any){
   <div className="fields six">
    {person!=='supervisor'&&<L label="Works in"><select value={f.source} onChange={set('source')}>{SOURCES.map(x=><option key={x}>{x}</option>)}</select></L>}
    <L label="ULB"><input value={f.ulb} onChange={set('ulb')} list="bank-ulbs" placeholder="All ULBs · select or type"/><datalist id="bank-ulbs">{ulbList.map(x=><option key={x} value={x}/>)}</datalist></L>
-   <EmployeePicker f={f} person={person} onType={(v:string)=>F({...f,employee_name:v})} onPick={(e:any)=>F({...f,employee_name:e.name,emp_code:e.code||f.emp_code,ulb:e.ulb||f.ulb,source:e.source,name:f.name||e.name})} onUlbs={setUlbs}/>
+   <EmployeePicker f={f} person={person} onType={(v:string)=>changeEmployee(v,{emp_code:''})} onPick={(e:any)=>changeEmployee(e.name,{emp_code:e.code||'',ulb:e.ulb||f.ulb,source:e.source})} onUlbs={setUlbs}/>
    <L label={person==='supervisor'?'Supervisor ID':'Worker code (Scanify / FE)'}><input value={f.emp_code} onChange={set('emp_code')} placeholder="Fills in when you select"/></L>
-   <L label="Account holder name (as in bank)"><input value={f.name} onChange={set('name')} placeholder={`Can differ from the ${person}`}/></L>
+   <L label="Account holder name (as in bank)"><input value={f.name} onChange={e=>{
+    const name=e.target.value;
+    setCustomHolder(!!name.trim()&&name!==f.employee_name);
+    F({...f,name});
+   }} placeholder={`Can differ from the ${person}`}/></L>
    <L label={`Account holder is the ${person}'s`}><select value={f.relation||(differs?'':'Self')} onChange={set('relation')}><option value="">{differs?'Select…':'Self'}</option>{RELATIONS.map(x=><option key={x}>{x}</option>)}</select></L>
    <L label="Account number"><input value={f.account_no} onChange={set('account_no')} inputMode="numeric"/></L>
    <L label="IFSC"><input value={f.ifsc} onChange={e=>F({...f,ifsc:e.target.value.toUpperCase()})} placeholder="SBIN0001234"/></L>
@@ -143,10 +151,11 @@ export function PayeeBank({c,changed}:any){
  const closed=['Rejected','Revised'].includes(c.status);
  const assign=async(pid:number,bid:any)=>{await api('wage-comparisons/payees/'+pid+'/bank',{beneficiary:bid?Number(bid):null});M('');await load();changed&&changed()};
  const rank=(p:any)=>{const n=(p.name||'').trim().toLowerCase();const code=String(p.book_ref||'');const hit=(b:any)=>[b.employee_name,b.name].some(x=>(x||'').trim().toLowerCase()===n)||(code&&b.emp_code===code)||(b.used_for||'').toLowerCase().split(',').includes(n);const pool=all.filter((b:any)=>!b.archived||b.id===p.beneficiary);return [...pool.filter(hit),...pool.filter(b=>!hit(b))].map(b=>({...b,match:hit(b)}))};
- const missing=(list||[]).filter(p=>!p.beneficiary).length;
+ const direct=(list||[]).filter(p=>!p.claim);
+ const missing=direct.filter(p=>!p.beneficiary).length;
  const approved=c.status==='Approved';
- const payable=(list||[]).filter(p=>approved&&!p.payment&&p.beneficiary);
- const paidRows=(list||[]).filter(p=>p.payment);
+ const payable=(list||[]).filter(p=>approved&&!p.claim&&!p.payment&&p.beneficiary);
+ const paidRows=direct.filter(p=>p.payment);
  const [sel,Sel]=useState<number[]>([]),[paidOn,PO]=useState(today());
  const [paidFrom,PF]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');
  const chosen=payable.filter(p=>sel.includes(p.id));
@@ -161,7 +170,7 @@ export function PayeeBank({c,changed}:any){
  const [pc,PC]=useState(c.pc_name||''),[pcMsg,PM]=useState('');
  const opts=usePayOptions(c.wage_type==='FE wages'?'FE WAGES':'REGULAR WAGES');
  return <Section title="Bank payment details" sub={c.status==='Approved'?'Approved. Add or change bank details for each payee, then download the bank payment sheet.':'Bank details can be added now or after approval. They never change the wages.'}
-  actions={<>{c.status==='Approved'&&<a className={'soft small'+(missing?' disabled':'')} href={missing?undefined:`/api/wage-comparisons/${c.id}/bank-sheet?${opts.query}`} onClick={e=>{if(missing){e.preventDefault();M(`Add bank details for ${missing} payee(s) first.`)}}}><Download size={14}/>Bank payment sheet</a>}<Reload load={async()=>{await load();await reloadSaved()}}/></>}>
+  actions={<>{c.status==='Approved'&&direct.length>0&&<a className={'soft small'+(missing?' disabled':'')} href={missing?undefined:`/api/wage-comparisons/${c.id}/bank-sheet?${opts.query}`} onClick={e=>{if(missing){e.preventDefault();M(`Add bank details for ${missing} payee(s) first.`)}}}><Download size={14}/>Bank payment sheet</a>}<Reload load={async()=>{await load();await reloadSaved()}}/></>}>
   <ErrorText e={err}/>
   <div className="fields six">
    <L label="PC name for this sheet"><input value={pc} onChange={e=>PC(e.target.value)} placeholder="e.g. Vaibhav Sir"/></L>
@@ -170,20 +179,20 @@ export function PayeeBank({c,changed}:any){
   </div>{pcMsg&&<Note>{pcMsg}</Note>}
   {missing>0&&<Note kind="warn">{missing} payee(s) have no bank details yet.</Note>}
   {approved&&(list||[]).length>0&&<div className="paybar">
-   <div className="paybar-sum"><b>{paidRows.length} of {(list||[]).length} paid</b><small>₹{sumAmt(paidRows).toLocaleString('en-IN')} paid · ₹{sumAmt((list||[]).filter(p=>!p.payment)).toLocaleString('en-IN')} to pay</small></div>
+   <div className="paybar-sum"><b>{paidRows.length} of {direct.length} paid directly</b><small>₹{sumAmt(paidRows).toLocaleString('en-IN')} paid · ₹{sumAmt(direct.filter(p=>!p.payment)).toLocaleString('en-IN')} to pay</small></div>
    {payable.length>0&&<><L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
    <L label="Paid from"><input value={paidFrom} onChange={e=>PF(e.target.value)} placeholder="YES BANK / GPay"/></L>
    <div style={{alignSelf:'end'}}><Busy label={chosen.length?`Mark ${chosen.length} paid · ₹${sumAmt(chosen).toLocaleString('en-IN')}`:'Mark paid'} run={markPaid}/></div></>}
   </div>}
   <div className="dt-wrap"><table className="dt"><thead><tr>{approved&&<th style={{width:28}}>{payable.length>0&&<input type="checkbox" aria-label="Select all unpaid" checked={payable.length>0&&chosen.length===payable.length} onChange={e=>Sel(e.target.checked?payable.map(p=>p.id):[])}/>}</th>}<th>Payee</th><th>Worker / Team</th><th className="num">Amount</th><th>Bank details</th><th></th>{approved&&<th>Payment</th>}</tr></thead><tbody>
    {(list||[]).map(p=><React.Fragment key={p.id}><tr className={p.payment?'rowpaid':''}>
-    {approved&&<td>{!p.payment&&p.beneficiary&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
+    {approved&&<td>{!p.claim&&!p.payment&&p.beneficiary&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
     <td><b>{p.name}</b>{p.holder&&p.holder!==p.name&&<small className="block muted">Paid to {p.holder}{p.relation?' ('+p.relation+')':''}</small>}</td>
     <td>{p.label}</td><td className="num">{inr(p.amount)}</td>
     <td>{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
      <option value="">No bank details</option>{rank(p).map(b=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>}</td>
     <td>{!closed&&!p.payment&&<button className="soft small" onClick={()=>A(adding?.id===p.id?null:p)}><Plus size={13}/>New</button>}</td>
-    {approved&&<td>{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
+    {approved&&<td>{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:p.claim?<strong>Use claim FL-{p.claim}</strong>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
     {adding?.id===p.id&&<tr><td colSpan={7}><BankForm initial={{employee_name:p.name,emp_code:p.book_ref||(p.qr_emp_id?String(p.qr_emp_id):''),ulb:c.ulb,source:c.wage_type==='FE wages'?'FE':'Scanify'}}
      cancel={()=>A(null)} onSaved={async(bid:number)=>{A(null);await reloadSaved();await assign(p.id,bid)}}/></td></tr>}
    </React.Fragment>)}</tbody></table></div>

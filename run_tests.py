@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 failed = []
-for suite in ("test_workflows.py", "test_extensions.py"):
+for suite in ("test_workflows.py", "test_extensions.py", "test_fooding.py"):
     print(f"\n=== {suite} ===", flush=True)
     if subprocess.call([sys.executable, "-B", str(HERE / suite)], cwd=HERE):
         failed.append(suite)

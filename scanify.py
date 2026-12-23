@@ -289,7 +289,7 @@ def request(cfg, kind, headers=None, sleep=time.sleep):
     """GET one Scanify endpoint. Headers other than Authorization are request parameters."""
     secret, _ = token()
     if not secret:
-        raise ScanifyError("Scanify is not configured. Set SCANIFY_TOKEN on the server or save a token in Integrations.")
+        raise ScanifyError("Scanify is not configured. A Signatory can save the token under More → Scanify connection.")
     url = _url(cfg, kind)
     timeout = httpx.Timeout(float(cfg["read_timeout"]), connect=float(cfg["connect_timeout"]))
     retries = int(cfg["retries"])

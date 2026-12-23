@@ -166,6 +166,82 @@ def _amount(low):
     return ""
 
 
+CHECK_AMOUNT = "[Compare the amount with the photo]"
+MISMATCH = "The total read does not match the prices on the bill. Enter the amount from the photo."
+
+
+def _without_lines(im):
+    """Black ink on white, with the ruled lines of a hand-drawn table taken out: they hide the words inside the boxes."""
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    gray = ImageOps.exif_transpose(im).convert("L")
+    gray.thumbnail((2000, 2000))
+    if max(gray.size) < 1400:
+        gray = gray.resize((gray.width * 2, gray.height * 2))
+    # Compared with the paper around it, so a shadow across the page does not turn black.
+    paper = gray.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(25))
+    ink = ImageChops.subtract(paper, gray).point(lambda v: 255 if v > 45 else 0)
+    w, h = ink.size
+    dots = ink.tobytes()
+    kept = bytearray(dots)
+    for y in range(h):
+        for run in re.finditer(b"\xff{%d,}" % max(60, w // 12), dots[y * w:(y + 1) * w]):
+            kept[y * w + run.start():y * w + run.end()] = bytes(run.end() - run.start())
+    for x in range(w):
+        for run in re.finditer(b"\xff{%d,}" % max(60, h // 12), dots[x::w]):
+            kept[x + run.start() * w:x + run.end() * w:w] = bytes(run.end() - run.start())
+    return ImageOps.invert(Image.frombytes("L", (w, h), bytes(kept)))
+
+
+_TOTAL_LINE = r"(?im)^[\s|]*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|[₹¥%&£€$])?\s*" + _NUM + r"[ |/-]*$"
+
+
+def plain_text(raw):
+    """A photographed sheet read without its ruled lines."""
+    import intake
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as im:
+        return intake.tesseract_text(_without_lines(im), psm=6)
+
+
+def _adds_up(text, amount):
+    """The total fits the prices printed above it. A bill that shows no other price has nothing to compare."""
+    from decimal import Decimal
+    total, fits, ends = Decimal(amount), set(), []
+    for line in text.splitlines():
+        if re.search(r"(?i)total", line):
+            continue
+        prices = [Decimal(x.replace(",", "")) for x in re.findall(r"(?<![\d.,/])(\d[\d,]*\.\d{2})(?![\d.,/])", line)]
+        if prices:
+            ends.append(prices[-1])
+            fits.update(prices)
+            fits.update(Decimal(n) * p for n in re.findall(r"(?<![\d.,/])(\d{1,4})(?![\d.,/])", line) for p in prices)
+    return not ends or total in fits or total == sum(ends)
+
+
+def _clear(text, g):
+    return (all(g[k] for k in ("date", "category", "amount")) and not g.get("review_amount")
+            and len(re.findall(_TOTAL_LINE, text.replace("\r\n", "\n"))) == 1 and _adds_up(text, g["amount"]))
+
+
+def _table_text(im, text):
+    """Read a ruled receipt again without its lines, when the first reading missed the date, the item or the total."""
+    import intake
+    first = guess(text)
+    if first.get("whole_sheet") or _clear(text, first):
+        return text
+    again = intake.tesseract_text(_without_lines(im), psm=6)
+    second = guess(again)
+    if not all(second[k] for k in ("date", "category", "amount")) or second.get("review_amount"):
+        # Not the whole receipt: use it only when it does not bring in a figure the first reading did not see.
+        return text + "\n" + again if second["amount"] in ("", first["amount"]) else text
+    if any(first[k] and first[k] != second[k] for k in ("date", "category", "amount")):
+        better = _clear(again, second) and not (first["amount"] and _adds_up(text, first["amount"]))
+        return "\n".join((again, text) if better else (text, again)) + "\n" + CHECK_AMOUNT
+    # The total must be seen twice: in both readings, or beside the item as well. A rupee sign can be read as a digit.
+    seen = first["amount"] == second["amount"] or len(re.findall(r"(?<![\d.,])" + re.escape(second["amount"]) + r"(?![\d.,])", again)) > 1
+    return again if seen else again + "\n" + CHECK_AMOUNT
+
+
 def _ocr(raw, ext):
     try:
         from PIL import Image
@@ -178,7 +254,10 @@ def _ocr(raw, ext):
             im.load()
             text = intake.ocr(im)
             if re.search(r"total", text, re.I) and _amount(text.lower()):
-                return text
+                try:
+                    return _table_text(im, text)
+                except Exception:
+                    return text
             # Bills printed as tables with coloured bands: a second, black-and-white pass that keeps table rows
             # together usually reads the total line the first pass skipped. Both texts are kept for the suggestion.
             try:
@@ -187,7 +266,7 @@ def _ocr(raw, ext):
                 if max(gray.size) < 1400:
                     gray = gray.resize((gray.width * 2, gray.height * 2))
                 bw = gray.point(lambda v: 255 if v > 170 else 0)
-                return text + "\n" + intake.tesseract_text(bw, psm=4)
+                return _table_text(im, text + "\n" + intake.tesseract_text(bw, psm=4))
             except Exception:
                 return text
     except Exception:
@@ -247,7 +326,7 @@ def receipt_period(db, sup, when, *, standard=False):
 
 
 def _auto_receipt(db, u, sup, bid, text, g):
-    require(not g.get("review_amount"), "Check the suggested amount against the receipt total.")
+    require(not g.get("review_amount") and CHECK_AMOUNT not in text, "Check the suggested amount against the receipt total.")
     from datetime import date
     from decimal import Decimal
     when, category, amount = (g.get(k) for k in ("date", "category", "amount"))
@@ -256,8 +335,9 @@ def _auto_receipt(db, u, sup, bid, text, g):
     dates = list(dict.fromkeys(re.findall(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b", text)))
     require(len(dates)==1 and date(*map(int,reversed(dates[0]))).isoformat()==when, "Check receipt date.")
     require(sum(bool(re.search(pattern,text.lower())) for _,pattern in _CATS)==1, "Check category.")
-    totals = re.findall(r"(?im)^\s*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|₹)?\s*"+_NUM+r"[ |/-]*$", text)
+    totals = re.findall(_TOTAL_LINE, text)
     require(g.get("verified_cells") or (len(totals)==1 and Decimal(totals[0].replace(",",""))==Decimal(amount)), "Check total.")
+    require(g.get("verified_cells") or _adds_up(text, amount), MISMATCH)
     require(not re.search(r"(?i)\b(qr|upi|advance|refund|balance|credit|due|paid by company)\b",text), "Check payment.")
     sid = sup["id"]
     matches = rows(db, f"SELECT period_start,period_end,status FROM fs_expense_sheet WHERE {se.ACTIVE_SHEET} AND supervisor=? AND period_start<=? AND period_end>=?", (sid,when,when))
@@ -289,7 +369,12 @@ def _auto_receipt(db, u, sup, bid, text, g):
     return dict(sheet=out["id"],date=when,category=category,amount=amount,start=start,end=end)
 
 
-def upload(db, u, supervisor, name, raw, auto=False, draft=0):
+def read_text(raw, ext):
+    """The print on a bill. Slow, so a caller can do it before opening a transaction and pass it to upload()."""
+    return _ocr(raw, ext)
+
+
+def upload(db, u, supervisor, name, raw, auto=False, draft=0, text=None):
     supervisor = se.submission_owner(db,u,supervisor)
     sup = se._supervisor(db, int(supervisor))
     name = Path(str(name or "bill.jpg").replace("\\", "/")).name[:200]
@@ -308,6 +393,8 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
                      + (f", line {se._ddmm(same['line_date'])} {same['line_desc'] or ''}".rstrip() if same["line_date"] else ""))
         elif same["status"] == "Not added":
             where = "already uploaded and marked not added (use Show all to put it back)"
+        elif same["status"] == "With sheet":
+            where = "already here with the supervisor's expense sheet"
         else:
             where = "already uploaded and waiting below to be checked"
         return dict(id=same["id"], duplicate=True, where=f"“{name}” is {where}.")
@@ -319,7 +406,7 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
     target = DATA / "files" / digest
     if not target.exists():
         tmp = target.with_suffix(".tmp"); tmp.write_bytes(raw); tmp.replace(target)
-    text = _ocr(raw, ext).replace("\r\n", "\n")
+    text = (_ocr(raw, ext) if text is None else text).replace("\r\n", "\n")
     g = _receipt_guess(text, digest if ext != ".pdf" else None)
     if retry:
         bid = same["id"]
@@ -343,6 +430,8 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
             return dict(id=bid, duplicate=False, added=added)
         finally:
             db.execute("RELEASE auto_receipt")
+    if reason == MISMATCH:
+        g["amount"] = ""  # A figure that is probably misread is not offered.
     g["review_reason"] = reason
     db.execute("UPDATE fs_bill SET guess=?,text=? WHERE id=?", (json.dumps(g),text[:20000],bid))
     return dict(id=bid, duplicate=False, review_reason=reason, guess=g)
@@ -351,7 +440,7 @@ def upload(db, u, supervisor, name, raw, auto=False, draft=0):
 def _row(r):
     x = dict(r)
     x["guess"] = json.loads(x.get("guess") or "{}")
-    if x["status"] == "To check" and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
+    if x["status"] == "To check" and not x["guess"].get("whole_sheet") and (not x["guess"].get("amount") or x["guess"].get("review_amount")) and x.get("text"):
         reread = _receipt_guess(x["text"], x.get("digest"), x["uploaded_at"])
         x["guess"]["amount"] = reread["amount"]
         if reread.get("review_amount"):
@@ -373,6 +462,8 @@ def listing(db, u, supervisor=0, status=""):
         sql += " AND b.supervisor=?"; args.append(int(supervisor))
     if status:
         sql += " AND b.status=?"; args.append(status)
+    else:
+        sql += " AND b.status!='With sheet'"  # Waiting with the supervisor's expense sheet, shown on its comparison.
     return [_row(r) for r in rows(db, sql + " ORDER BY b.status='To check' DESC, b.id DESC LIMIT 500", tuple(args))]
 
 

@@ -1,40 +1,53 @@
 import React,{useState} from 'react';
-import {Modal} from './lib';
+import {Modal,sum} from './lib';
 import {PayPanel} from './supervisor-pay';
 import {ChevronRight} from 'lucide-react';
 import {DataTable,useLoad,Section,Note,inr,Signed,ddmmyyyy} from './workbench';
 import {AdvancesSection} from './supervisor-settlement';
+import {weekLabel} from './weekly-fooding';
 
 // Wage sheets and field supervisor expense sheets are approved and paid on their own pages.
 // These panels bring them onto Approvals and Payments so a first-time user finds them there too.
 const period=(a:string,b:string)=>`${ddmmyyyy(a)} – ${ddmmyyyy(b)}`;
 const WAITING:any={Submitted:'Sent, waiting for approval','Coordinator confirmed':'PC confirmed, waiting for Signatory'};
-export function useWork(on=true,deps:any[]=[]){
- const [wc]=useLoad<any[]>(on?'wage-comparisons?status=':null,deps);
- const [wp]=useLoad<any>(on?'wage-payments/status':null,deps);
+export function useWork(on=true,deps:any[]=[],finance=true){
+ const [wc]=useLoad<any[]>(on&&finance?'wage-comparisons?status=':null,deps);
+ const [wp,paymentError]=useLoad<any>(on&&finance?'wage-payments/status':null,deps);
  const [fs,,reloadSupervisors]=useLoad<any>(on?'supervisor-expenses?summary=true':null,deps);
- return {reloadSupervisors,wc:wc||[],wp:wp||{},fs:fs?.items||[],ready:!!(wc&&fs)};
+ const [food]=useLoad<any>(on?'weekly-fooding/summary':null,deps);
+ return {reloadSupervisors,food:on?food?.weeks||[]:[],wc:on&&finance?wc||[]:[],wp:on&&finance?wp||{}:{},paymentError,hasPayments:on&&finance&&!!wp,fs:on?fs?.items||[]:[],ready:!!(wc&&fs&&food)};
 }
 
 /** Counts for the menu: sheets waiting for approval, and approved sheets not fully paid. */
 export function workCounts(w:any){
- const approvals=w.wc.filter((c:any)=>WAITING[c.status]).length+w.fs.filter((x:any)=>x.state==='Waiting for approval').length;
- const payments=w.wc.filter((c:any)=>c.status==='Approved'&&(w.wp[c.id]?.state||'Unpaid')!=='Paid').length+w.fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).length;
+ const approvals=w.wc.filter((c:any)=>WAITING[c.status]).length+w.fs.filter((x:any)=>x.state==='Waiting for approval').length+w.food.filter((x:any)=>x.sign).length;
+ const payments=(w.hasPayments?w.wc:[]).filter((c:any)=>c.status==='Approved'&&(w.wp[c.id]?.state||'Unpaid')!=='Paid'&&w.wp[c.id]?.state!=='Via claims').length+w.fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).length+w.food.filter((x:any)=>x.pay).length;
  return {approvals,payments};
 }
 
-export function ApprovalHub({openWage,openExpense}:any){
- const {wc,fs,ready}=useWork();
+const DONE:any={'Awaiting review':{title:'Sheets awaiting approval',sub:'Open a sheet or a weekly fooding list to review it and take action.',empty:'Nothing is waiting for approval right now.'},
+ Approved:{title:'Approved sheets, not fully paid yet',sub:'Wage sheets, supervisor expense sheets and fooding lists the Signatory has approved.',empty:'No approved sheet is waiting for payment.'},
+ Paid:{title:'Paid sheets',sub:'Approved and fully paid.',empty:'No sheet is fully paid yet.'},Rejected:{title:'Rejected sheets',sub:'Sheets the Signatory did not approve.',empty:'No sheet is rejected.'}};
+export function ApprovalHub({openWage,openExpense,openFooding,stage='Awaiting review'}:any){
+ const {wc,wp,fs,food,ready}=useWork();
  if(!ready)return null;
- const rows=[
-  ...wc.filter(c=>WAITING[c.status]).map(c=>({id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type+' sheet',who:c.ulb,period:period(c.period_from,c.period_to),amount:c.total,state:WAITING[c.status],sort:c.period_from})),
-  ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>({id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable,state:'Sent, waiting for approval',sort:x.period_start})),
+ const text=DONE[stage]||DONE['Awaiting review'];
+ const wageRow=(c:any,state:string)=>({id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type+' sheet',who:c.ulb,period:period(c.period_from,c.period_to),amount:c.total,state,sort:c.period_from});
+ const sheetRow=(x:any,state:string)=>({id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expense sheet',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),amount:x.net_payable,state,sort:x.period_start});
+ const foodRow=(w:any,n:number,amount:string,state:string)=>({id:'m'+w.week_start,recordId:w.week_start,type:'fooding',what:'Weekly fooding list',who:`${n} ${n===1?'person':'people'}`,period:weekLabel(w.week_start),amount,state,sort:w.week_start});
+ const wagePaid=(c:any)=>['Paid','Via claims'].includes(wp[c.id]?.state);
+ const rows=stage==='Approved'?[...wc.filter(c=>c.status==='Approved'&&!wagePaid(c)).map(c=>wageRow(c,wp[c.id]?.state==='Part paid'?'Approved, part paid':'Approved, not paid')),...fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).map((x:any)=>sheetRow(x,x.state==='Part paid'?'Approved, part paid':'Approved, not paid')),...food.filter((w:any)=>w.pay).map((w:any)=>foodRow(w,w.pay,w.pay_amount,'Approved, not paid'))]
+  :stage==='Paid'?[...wc.filter(c=>c.status==='Approved'&&wagePaid(c)).map(c=>wageRow(c,wp[c.id]?.state==='Via claims'?'Paid through claims':'Paid')),...fs.filter((x:any)=>x.state==='Paid').map((x:any)=>sheetRow(x,'Paid')),...food.filter((w:any)=>w.paid).map((w:any)=>foodRow(w,w.paid,w.paid_amount,'Paid'))]
+  :stage==='Rejected'?[...wc.filter(c=>c.status==='Rejected').map(c=>wageRow(c,'Rejected')),...fs.filter((x:any)=>x.state==='Rejected').map((x:any)=>sheetRow(x,'Rejected'))]:[
+  ...wc.filter(c=>WAITING[c.status]).map(c=>wageRow(c,WAITING[c.status])),
+  ...fs.filter((x:any)=>x.state==='Waiting for approval').map((x:any)=>sheetRow(x,'Sent, waiting for approval')),
+  ...food.filter((w:any)=>w.sign).map((w:any)=>foodRow(w,w.sign,w.sign_amount,'Coordinator approved, waiting for Signatory')),
  ];
  const drafts=wc.filter(c=>c.status==='Draft').length+fs.filter((x:any)=>x.state==='Draft').length;
- return <Section title="Sheets awaiting approval" sub="Open a wage or supervisor expense sheet to review it and take action.">
-  <DataTable search={rows.length>0} rows={rows} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">Open sheet <ChevronRight size={13}/></span>}]}
-   empty="Nothing is waiting for approval right now."/>
-  {drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not yet sent for approval. Drafts are finished on the Wages and Expenses pages.</Note>}
+ return <Section title={text.title} sub={text.sub}>
+  <DataTable search={rows.length>0} rows={rows} onRow={(r:any)=>r.type==='fooding'?openFooding(r.recordId):r.type==='wage'?openWage(r.recordId):openExpense(r.recordId)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'amount',label:'Amount',num:true,render:(r:any)=><Signed v={r.amount} note="supervisor owes"/>},{key:'state',label:'Status'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='fooding'?'Open list':'Open sheet'} <ChevronRight size={13}/></span>}]}
+   empty={text.empty}/>
+  {stage==='Awaiting review'&&drafts>0&&<Note>{drafts} draft sheet{drafts===1?' is':'s are'} not yet sent for approval. Drafts are finished on the Wages and Expenses pages.</Note>}
  </Section>;
 }
 
@@ -45,24 +58,27 @@ function SupervisorPaymentDialog({id,user,close,onChanged}:any){
  </Modal>;
 }
 
-export function PaymentHub({go,user,openWage}:any){
+export function PaymentHub({go,user,openWage,openFooding}:any){
  const [selected,select]=useState<number|null>(null);
  const [status,setStatus]=useState('All sheets');
- const {wc,wp,fs,ready,reloadSupervisors}=useWork();
+ const {wc,wp,fs,food,ready,reloadSupervisors,paymentError,hasPayments}=useWork();
+ if(paymentError)return <p role="alert" className="error">{paymentError}</p>;
+ if(!hasPayments)return <p role="status">Checking wage payments…</p>;
  if(!ready)return null;
- const wages=wc.filter(c=>c.status==='Approved').map(c=>{const p=wp[c.id]||{};const paid=Number(p.paid_amount||0);return {id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type,who:c.ulb,period:period(c.period_from,c.period_to),approved:c.total,paid:String(paid),left:String(Math.max(Number(c.total)-paid,0)),state:p.state||'Unpaid',sort:c.period_from}});
+ const wages=wc.filter(c=>c.status==='Approved'&&wp[c.id]?.state!=='Via claims').map(c=>{const p=wp[c.id]||{};const paid=String(p.paid_amount||0),approved=String(p.direct_amount??c.total);return {id:'w'+c.id,recordId:c.id,type:'wage',what:c.wage_type,who:c.ulb,period:period(c.period_from,c.period_to),approved,paid,left:sum([approved,"-"+paid]),state:p.state||'Unpaid',sort:c.period_from}});
  const sups=fs.filter((x:any)=>['Unpaid','Part paid','Paid'].includes(x.state)).map((x:any)=>({sheet:x.id,id:'f'+x.id,recordId:x.id,type:'expense',what:'Supervisor expenses',who:x.name+(x.ulb?' · '+x.ulb:''),period:period(x.period_start,x.period_end),approved:x.approved_amount||x.payable,paid:x.paid||'0',left:x.balance||'0',owes:x.status==='Approved'&&!Number(x.approved_amount)?x.owes:'0',sort:x.period_start,
   // Approved with nothing to pay (the advance covered it, or more): settled, not "paid".
   state:x.state==='Paid'&&!Number(x.approved_amount)&&!Number(x.paid)?(Number(x.owes)>0?`Nothing to pay · supervisor owes ${inr(x.owes)}`:'Nothing to pay (advance covered it)'):x.state}));
- const rows=[...wages,...sups];
- const tot=(k:string)=>String(rows.reduce((a:number,r:any)=>a+Number(r[k]||0),0));
+ const meals=food.filter((w:any)=>w.pay||w.paid).map((w:any)=>({id:'m'+w.week_start,recordId:w.week_start,type:'fooding',what:'Weekly fooding',who:`${w.pay+w.paid} ${w.pay+w.paid===1?'person':'people'}`,period:weekLabel(w.week_start),approved:w.approved_amount,paid:w.paid_amount,left:w.pay_amount,state:!w.pay?'Paid':w.paid?'Part paid':'Unpaid',sort:w.week_start}));
+ const rows=[...wages,...sups,...meals].sort((a:any,b:any)=>Number(Number(b.left)>0)-Number(Number(a.left)>0)||String(b.sort).localeCompare(String(a.sort)));
+ const tot=(k:string)=>sum(rows.map(r=>r[k]||'0'));
  const visible=rows.filter(r=>status==='All sheets'||(status==='Balance due'?Number(r.left)>0:r.state===status));
- return <Section title="Wages and supervisor expenses" sub="Totals cover all approved sheets. Filter the list to find outstanding payments.">
+ return <Section title="Wages, supervisor expenses and fooding" sub="Includes direct wages, approved supervisor expenses and weekly fooding. Claim-linked wages appear under claims. Filter the list to find outstanding payments.">
   <div className="kpis three"><div className="kpi"><small>Approved</small><b>{inr(tot('approved'))}</b></div><div className="kpi"><small>Paid</small><b>{inr(tot('paid'))}</b></div><div className="kpi"><small>Still to pay</small><b>{inr(tot('left'))}</b></div></div>
   <DataTable search={rows.length>0} rows={visible} toolbar={rows.length>0&&<select aria-label="Sheet payment status" value={status} onChange={e=>setStatus(e.target.value)}>
     {['All sheets','Balance due','Unpaid','Part paid','Paid'].map(s=><option key={s}>{s}</option>)}
-   </select>} onRow={(r:any)=>r.type==='wage'?openWage(r.recordId):select(r.sheet)} initialSort="sort" cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',num:true,render:(r:any)=>Number(r.owes)>0?<b style={{color:'#b42318'}} title="The supervisor owes this. It stays on Advances and is not counted in the totals above.">− {inr(r.owes)}</b>:inr(r.left)},{key:'state',label:'Payment'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
-   empty={rows.length?'No sheets match this payment status.':'No approved wage sheets or supervisor expense sheets yet.'}/>
+   </select>} onRow={(r:any)=>r.type==='fooding'?openFooding(r.recordId):r.type==='wage'?openWage(r.recordId):select(r.sheet)} cols={[{key:'what',label:'What'},{key:'who',label:'ULB / supervisor'},{key:'period',label:'Period',sortBy:'sort'},{key:'approved',label:'Approved',money:true},{key:'paid',label:'Paid',money:true},{key:'left',label:'Still to pay',num:true,render:(r:any)=>Number(r.owes)>0?<b style={{color:'#b42318'}} title="The supervisor owes this. It stays on Advances and is not counted in the totals above.">− {inr(r.owes)}</b>:inr(r.left)},{key:'state',label:'Payment'},{key:'go',label:'',render:(r:any)=><span className="linklike">{r.type==='fooding'?'Open fooding list':r.type==='wage'?'Open wage sheet':'Open payment'} <ChevronRight size={13}/></span>}]}
+   empty={rows.length?'No sheets match this payment status.':'Nothing is approved for payment yet.'}/>
   {selected&&<SupervisorPaymentDialog key={selected} id={selected} user={user} close={()=>select(null)} onChanged={reloadSupervisors}/>}
  </Section>;
 }
@@ -81,33 +97,42 @@ export function SupervisorAdvances({canWrite}:any){
 }
 
 /** Home page: a short "what to do next" list for the signed-in person, each with a button to the right page. */
-export function NextSteps({go,role,claimsToReview=0}:any){
- const {wc,wp,fs}=useWork(!!role);
- const [dash]=useLoad<any>(role==='Accounts'||role==='Signatory'?'dashboard':null,[]);
+export function NextSteps({go,role,claimsToReview=0,work,dash,openFooding}:any){
+ const {wc,wp,fs,hasPayments}=work;
+ const [meals]=useLoad<any>(['Accounts','Signatory','PCS'].includes(role)?'weekly-fooding/summary':null,[role,work.food?.length]);
+ const food:any[]=meals?.weeks||[];
  const docsToCheck=Number(dash?.metrics?.find((m:any)=>m.key==='documents')?.value||0);
  const n=(x:number,one:string,many:string)=>`${x} ${x===1?one:many}`;
  const accounts=role==='Accounts'||role==='Signatory';
  const [exceptions,issue]=useLoad<any>(accounts?'expense-exceptions':null,[role]);
- const tasks:{who:string,text:string,where:[string,string?],button:string}[]=[];
+ const tasks:{who:string,text:string,where?:[string,string?],week?:string,button:string}[]=[];
+ const pp=(x:number)=>n(x,'person','people');
  const fsDraft=fs.filter((x:any)=>x.state==='Draft').length;
  const wcDraft=wc.filter((c:any)=>c.status==='Draft').length;
  const fsToPay=fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).length;
- const wcToPay=wc.filter((c:any)=>c.status==='Approved'&&(wp[c.id]?.state||'Unpaid')!=='Paid').length;
+ const wcToPay=hasPayments?wc.filter((c:any)=>c.status==='Approved'&&!['Paid','Via claims'].includes(wp[c.id]?.state)).length:0;
  const waitPC=wc.filter((c:any)=>c.status==='Submitted'&&c.pcs).length;
  const waitSign=wc.filter((c:any)=>c.status===(c.pcs?'Coordinator confirmed':'Submitted')).length+fs.filter((x:any)=>x.state==='Waiting for approval').length;
  if(accounts){
   if(docsToCheck)tasks.push({who:'Accounts',text:`Check ${n(docsToCheck,'uploaded file','uploaded files')}`,where:['Document inbox'],button:'Open uploaded files'});
+  if(Number(exceptions?.wages))tasks.push({who:'Accounts',text:`Check ${n(Number(exceptions.wages),'new wage sheet','new wage sheets')} from supervisors`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
   if(fsDraft)tasks.push({who:'Accounts',text:`Finish ${n(fsDraft,'supervisor expense sheet','supervisor expense sheets')} and press “Send for checking”`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
   if(wcDraft)tasks.push({who:'Accounts',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')} and send ${wcDraft===1?'it':'them'}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
   if(fsToPay)tasks.push({who:'Accounts',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, then mark paid`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
   if(wcToPay)tasks.push({who:'Accounts',text:`Pay ${n(wcToPay,'approved wage sheet','approved wage sheets')}, then mark paid`,where:['Wages','Paid wages'],button:'Open paid wages'});
  }
+ if(accounts)for(const w of food){
+  if(w.draft)tasks.push({who:'Accounts',text:`Check weekly fooding for ${pp(w.draft)} (${weekLabel(w.week_start)}) and send it to the coordinator`,week:w.week_start,button:'Open fooding list'});
+  if(w.pay)tasks.push({who:'Accounts',text:`Pay weekly fooding for ${pp(w.pay)}, ${inr(w.pay_amount)} (${weekLabel(w.week_start)}), then record the payment`,week:w.week_start,button:'Open fooding list'});
+ }
+ if(role==='Signatory')for(const w of food)if(w.sign)tasks.unshift({who:'Signatory',text:`Approve weekly fooding for ${pp(w.sign)}, ${inr(w.sign_amount)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
+ if(role==='PCS')for(const w of food)if(w.coordinator)tasks.push({who:'PC',text:`Approve or hold weekly fooding for ${pp(w.coordinator)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
  if(role==='Signatory'&&(waitSign||claimsToReview))tasks.unshift({who:'Signatory',text:`Approve ${n(waitSign+claimsToReview,'sheet or claim','sheets and claims')} waiting for you`,where:['Approvals'],button:'Open approvals'});
  if(role==='PCS'&&waitPC)tasks.push({who:'PC',text:`Confirm ${n(waitPC,'wage sheet','wage sheets')} sent to you`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
  if(role==='Auditor')tasks.push({who:'Auditor',text:'Download the reports you need, or see who changed what',where:['Reports'],button:'Open reports'});
- const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Record an advance',['Advances','Field supervisors']],['Download a report',['Reports']],['How FieldLedger works',['Help']]]:[['Download a report',['Reports']],['How FieldLedger works',['Help']]];
+ const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Prepare weekly fooding',['Fooding','Weekly list']],['Record an advance',['Advances','Field supervisors']],['Download a report',['Reports']],['How FieldLedger works',['Help']]]:[['Download a report',['Reports']],['How FieldLedger works',['Help']]];
  return <section className="panel wb-section nextsteps"><header className="wb-head"><div><h2>What to do next</h2><p className="muted">{role?`Signed in as ${role==='PCS'?'Project Coordinator':role}. Review your pending work.`:'Sign in to see your list.'}</p></div>{role&&<strong className="task-count">{tasks.length} {tasks.length===1?'task':'tasks'}</strong>}</header>
-  <div className="wb-body">{role&&(tasks.length?<ol className="todo">{tasks.map(x=><li key={x.text}><span>{x.text}</span><button className="primary small" onClick={()=>go(...x.where)}>{x.button} <ChevronRight size={14}/></button></li>)}</ol>:<p className="alldone">Nothing is waiting for you right now.</p>)}
+  <div className="wb-body">{role&&(tasks.length?<ol className="todo">{tasks.map(x=><li key={x.text}><span>{x.text}</span><button className="primary small" onClick={()=>x.week?openFooding(x.week):go(...x.where!)}>{x.button} <ChevronRight size={14}/></button></li>)}</ol>:<p className="alldone">Nothing is waiting for you right now.</p>)}
    {accounts&&issue&&<p role="alert">Could not load expense exceptions. {issue}</p>}
    {accounts&&exceptions&&<div className="reviewQueue" role="group" aria-label="Expense exceptions across all dates">
     {Object.entries({bills:'Bills to check',comparisons:'Sheets to compare',pending:'Unconfirmed QRs',unmatched:'QRs to allocate',holds:'Open holds'}).map(([key,label])=>

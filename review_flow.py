@@ -489,6 +489,8 @@ def notices(db, u):
     for w in wait:
         if w["mine"] or w["late"]:
             items.append(dict(type="late" if w["late"] else "waiting", **w))
+    import weekly_fooding
+    items = weekly_fooding.notices(db, u) + items
     return dict(items=items, count=sum(1 for i in items if i.get("mine") or i["type"] == "late"),
                 late=sum(1 for i in items if i["type"] == "late"), remarks=sum(1 for i in items if i["type"] == "remark"))
 

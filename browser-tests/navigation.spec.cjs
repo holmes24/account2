@@ -8,6 +8,7 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  await page.getByRole('button',{name:'Hide sidebar'}).click();
  await expect(page.locator('.shell>aside')).toBeHidden();
  await page.getByRole('button',{name:'Show sidebar'}).click();
+ await expect(page.getByRole('button',{name:'Find a page'})).toBeVisible(); // the shortcut works once the signed-in page is ready
  await page.keyboard.press('Control+k');
  const search=page.getByRole('combobox',{name:'Search pages'});
  await search.fill('qr payments');

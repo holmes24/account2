@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS payment(id INTEGER PRIMARY KEY, type TEXT NOT NULL, p
 CREATE TABLE IF NOT EXISTS allocation(payment INTEGER REFERENCES payment, claim INTEGER REFERENCES claim, amount TEXT NOT NULL, PRIMARY KEY(payment,claim));
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor INTEGER REFERENCES person, event TEXT NOT NULL, entity TEXT NOT NULL, entity_id INTEGER, detail TEXT NOT NULL, time TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS inbound(message TEXT PRIMARY KEY, document INTEGER REFERENCES document);
+CREATE INDEX IF NOT EXISTS ix_line_claim ON line(claim);
+CREATE INDEX IF NOT EXISTS ix_approved_cut ON deduction(line) WHERE status='Approved';
+CREATE INDEX IF NOT EXISTS ix_allocation_claim ON allocation(claim);
 CREATE INDEX IF NOT EXISTS ix_claim_team ON claim(pcs,start);
 CREATE INDEX IF NOT EXISTS ix_rate_lookup ON rate(category,ulb,start);
 PRAGMA user_version=1;
@@ -129,6 +132,12 @@ def init():
         review_migrate(db)
         from wage_registers import migrate as registers_migrate
         registers_migrate(db)
+        from field_links import migrate as links_migrate
+        links_migrate(db)
+        from weekly_fooding import migrate as weekly_fooding_migrate
+        weekly_fooding_migrate(db)
+        db.execute("CREATE INDEX IF NOT EXISTS ix_wage_claim ON wage_comparison_payee(claim) WHERE claim IS NOT NULL")
+        db.execute("CREATE INDEX IF NOT EXISTS ix_sheet_status_period ON fs_expense_sheet(status,period_end,period_start)")
         db.execute("PRAGMA user_version=8")
         db.execute("UPDATE document SET status='Queued' WHERE status='Reading'")
     (DATA/"files").mkdir(exist_ok=True)
@@ -162,23 +171,53 @@ def insert(db,table,**data):
 def audit(db,actor,event,entity,entity_id,detail=""):
     insert(db,"audit",actor=actor,event=event,entity=entity,entity_id=entity_id,detail=detail,time=now())
 
+def claim_totals(db, claims):
+    """Batch financial reads without floating point SQL aggregation or joining payments to lines."""
+    totals = {}
+    for pos in range(0, len(claims), 400):
+        stages = {c["id"]: c["stage"] for c in claims[pos:pos+400]}
+        ids = tuple(stages)
+        marks = ",".join("?" for _ in ids)
+        figures = {cid: dict(gross=Decimal(0), deductions=Decimal(0), rejected=Decimal(0),
+                             hold_amount=Decimal(0), categories={}, offsets={}) for cid in ids}
+        reductions = {}
+        for lid, value in db.execute(f"""SELECT d.line,d.amount FROM line l JOIN deduction d ON d.line=l.id
+                                         WHERE l.claim IN ({marks}) AND d.status='Approved'""", ids):
+            reductions[lid] = reductions.get(lid, Decimal(0)) + Decimal(value)
+        for cid, lid, name, gross, decision in db.execute(f"""SELECT l.claim,l.id,l.category,l.gross,r.decision
+                FROM line l LEFT JOIN line_review r ON r.line=l.id WHERE l.claim IN ({marks}) ORDER BY l.claim,l.id""", ids):
+            item = figures[cid]
+            value = Decimal(gross)
+            cut = reductions.get(lid, Decimal(0))
+            item["gross"] += value
+            item["deductions"] += cut
+            categories = item["categories"]
+            categories[name] = categories.get(name, Decimal(0)) + value
+            if decision == "Rejected" or stages[cid] == "Rejected":
+                item["rejected"] += value-cut
+            elif stages[cid] == "On hold" or decision in {"On hold", "Clarification requested"}:
+                item["hold_amount"] += value-cut
+        for cid, kind, value in db.execute(f"""SELECT a.claim,p.type,a.amount FROM allocation a
+                JOIN payment p ON p.id=a.payment WHERE a.claim IN ({marks})""", ids):
+            offsets = figures[cid]["offsets"]
+            offsets[kind] = offsets.get(kind, Decimal(0)) + Decimal(value)
+        for cid, item in figures.items():
+            categories = item.pop("categories")
+            offsets = item.pop("offsets")
+            paid = sum(offsets.values(), Decimal(0))
+            net = item["gross"] - item["deductions"] - item["rejected"]
+            balance = net - item["hold_amount"] - paid
+            item.update(approved_net=net, allocated=paid, advances=offsets.get("Advance issued", Decimal(0)),
+                        qr=offsets.get("Company QR", Decimal(0)), direct=offsets.get("Bank payment", Decimal(0)),
+                        balance=balance, payable=max(Decimal(0),balance), recoverable=max(Decimal(0),-balance))
+            totals[cid] = ({k:fmt(v) for k,v in item.items()}, {k:fmt(v) for k,v in categories.items()})
+    return totals
+
+
 def balances(db,cid):
-    stage=one(db,"SELECT stage FROM claim WHERE id=?",(cid,))["stage"]
-    gross=ded=rejected=held=Decimal(0)
-    for line in rows(db,"SELECT l.id,l.gross,r.decision FROM line l LEFT JOIN line_review r ON r.line=l.id WHERE l.claim=?",(cid,)):
-        value=Decimal(line["gross"])
-        reduction=sum((Decimal(r[0]) for r in db.execute("SELECT amount FROM deduction WHERE line=? AND status='Approved'",(line["id"],))),Decimal(0))
-        gross+=value;ded+=reduction
-        if line["decision"]=="Rejected" or stage=="Rejected":rejected+=value-reduction
-        elif stage=="On hold" or line["decision"] in {"On hold","Clarification requested"}:held+=value-reduction
-    offsets={"Advance issued":Decimal(0),"Company QR":Decimal(0),"Bank payment":Decimal(0)}
-    for kind,value in db.execute("SELECT p.type,a.amount FROM allocation a JOIN payment p ON p.id=a.payment WHERE a.claim=?",(cid,)):
-        offsets[kind]=offsets.get(kind,Decimal(0))+Decimal(value)
-    paid=sum(offsets.values());net=gross-ded-rejected
-    balance=net-held-paid
-    return {k:fmt(v) for k,v in dict(gross=gross,deductions=ded,rejected=rejected,hold_amount=held,approved_net=net,
-        allocated=paid,advances=offsets["Advance issued"],qr=offsets["Company QR"],direct=offsets["Bank payment"],
-        balance=balance,payable=max(Decimal(0),balance),recoverable=max(Decimal(0),-balance)).items()}
+    c = one(db,"SELECT id,stage FROM claim WHERE id=?",(cid,))
+    return claim_totals(db,[c])[c["id"]][0]
+
 
 def apply_rate(db,category,ulb,when,qty,gross):
     # Choose location and effective date before looking for the appropriate band.

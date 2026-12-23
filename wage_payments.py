@@ -56,10 +56,12 @@ def _paid_on(value):
 
 
 def _payee(db, pid):
-    return one(db, "SELECT y.*,l.comparison,l.label,c.status,c.ulb,c.wage_type,c.period_from,c.period_to,"
+    payee = one(db, "SELECT y.*,l.comparison,l.label,c.status,c.ulb,c.wage_type,c.period_from,c.period_to,"
                    "b.name holder,b.account_no,b.ifsc,b.bank,b.archived "
                    "FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line JOIN wage_comparison c ON c.id=l.comparison "
                    "LEFT JOIN beneficiary b ON b.id=y.beneficiary WHERE y.id=?", (pid,))
+    require(not payee["claim"], f"Use wage claim FL-{payee['claim']} for this payment.")
+    return payee
 
 
 def mark_paid(db, u, p, source="Manual"):
@@ -149,13 +151,23 @@ def by_payee(db, cid):
 def status_counts(db, u):
     """Per wage sheet: payees, paid payees and paid amount."""
     finance(u)
-    found = rows(db, "SELECT l.comparison id,count(y.id) payees,count(w.id) paid,coalesce(sum(CASE WHEN w.id IS NOT NULL THEN y.amount END),0) paid_amount "
-                     "FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line "
-                     "LEFT JOIN wage_payment w ON w.payee=y.id AND w.reversed IS NULL GROUP BY l.comparison")
+    found = rows(db, """SELECT l.comparison id, y.amount, y.claim, w.amount paid_amount
+                     FROM wage_comparison_payee y JOIN wage_comparison_line l ON l.id=y.line
+                     LEFT JOIN wage_payment w ON w.payee=y.id AND w.reversed IS NULL""")
     out = {}
-    for r in found:
-        r["state"] = "Paid" if r["paid"] and r["paid"] == r["payees"] else "Part paid" if r["paid"] else "Unpaid"
-        out[str(r["id"])] = r
+    for row in found:
+        r = out.setdefault(str(row["id"]), dict(id=row["id"], payees=0, paid=0, paid_amount=0, direct_amount=0, linked=0))
+        if row["claim"]:
+            r["linked"] += 1
+            continue
+        r["payees"] += 1
+        r["direct_amount"] += Decimal(row["amount"])
+        if row["paid_amount"] is not None:
+            r["paid"] += 1
+            r["paid_amount"] += Decimal(row["paid_amount"])
+    for r in out.values():
+        r["state"] = ("Via claims" if not r["payees"] else "Paid" if r["paid"] == r["payees"]
+                      else "Part paid" if r["paid"] else "Unpaid")
     return out
 
 
