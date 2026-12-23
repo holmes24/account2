@@ -17,21 +17,27 @@ On a personal phone, open the link in Chrome or Safari and choose Add to Home Sc
 
 ## Interakt inbound WhatsApp
 
-The training workspace runs on localhost port 18786. For a local rehearsal run **Run Interakt rehearsal.cmd** with the sample files in outputs/Demo-Interakt. This test uses a temporary database, simulated inbound messages, simulated downloads and the actual local document reader. For an interactive import, choose Expenses → Supervisor links → WhatsApp setup beside the correct supervisor. Import attachment saves the file into that supervisor's workflow. This action creates real workspace records and is logged against the operator.
+The training workspace runs on localhost port 18786. For a local rehearsal run **Run Interakt rehearsal.cmd** with the sample files in outputs/Demo-Interakt. This test uses a temporary database, simulated inbound messages, simulated downloads and the actual local document reader. For an interactive import, choose Expenses → WhatsApp → Add a photo by hand. It saves the file into that supervisor's workflow. This action creates real workspace records and is logged against the operator.
 
 ### Connecting a number
 
-1. Start Accounts first to initialize the database and queue worker. For training, use Start training Accounts.cmd and Start training supervisor links.cmd. The latter runs field_server on 18787 and opens an ngrok tunnel with request inspection disabled. The ordinary supervisor launcher uses a different database and port 8786. Do not expose Accounts.
-2. As Signatory, open Expenses → Supervisor links → WhatsApp · Interakt. Save the same secret used in Interakt or set INTERAKT_WEBHOOK_SECRET on both processes before launch. A secret saved in the application is a local file under the workspace secrets directory. Restrict Windows account access and exclude this directory from transfers. Do not send the API key, admin phone or secret in WhatsApp. The API key is unnecessary here.
-3. Under WhatsApp setup for the supervisor, link the verified sender number including country code. A phone maps to one active supervisor. Turning off the link stops intake. Unlink before reassigning a number.
-4. Follow [Interakt's webhook guide](https://www.interakt.shop/resource-center/interakts-webhooks-for-customer-messages-sent-template-status/) for the incoming customer messages event on supported plans. Use the public field address with /interakt. Leave any other integration intact. Verify the address after a restart.
-5. Test one attachment, then Refresh messages. Unknown numbers and disabled links are ignored. A signed event is queued before download. Delivery IDs prevent replay. Short-lived media links are cleared on completion or after retries. Job Check means the attachment needs attention. Check the original in Interakt before manually importing it. Accounts must remain running for processing.
+Links and WhatsApp work side by side. A supervisor can use either one. Everything is on **Expenses → WhatsApp**.
+
+1. Use a WhatsApp number that is only for bills and sheets. Interakt sends every photo on a number to its webhook address, so attendance selfies on the same number would arrive here too. Interakt's incoming-message webhook needs a plan that includes it.
+2. Run **Start supervisor links.cmd** so the field server has a public https address. Do not expose Accounts. Use a fixed address for daily work, because the free ngrok address can change.
+3. As Signatory, open **Connection**. Copy the address ending in `/interakt` into Interakt's Developer Settings, and save the same secret key in both places. The secret and the optional API key are kept in files under the workspace secrets folder; leave that folder out of transfers.
+4. The API key turns on one short reply in Hindi and English after each photo. Without it nothing is sent.
+5. Under **Supervisor numbers**, link each supervisor's number. A number belongs to one supervisor. Turning off the supervisor's link also stops their WhatsApp photos.
+6. Send one photo and check it under **Messages**. **Needs Accounts** means it could not be filed. **Change** files a bill or QR that is still to be checked as something else. A photo already added to a draft, paid or sent as a sheet is not moved.
+7. A number nobody linked shows under **Numbers not linked yet**. Its photo is not opened, so ask the person to send it again after linking. Accounts must be running for photos to be read.
 
 ### Captions
+
+The words may be in English, Hindi or Marathi (bill, QR, wages, expenses; बिल, QR, मज़दूरी, मजुरी, खर्च), written with the photo or in a message up to 10 minutes before it.
 
 - Bill for a receipt, particularly if a merchant QR is printed on it. Clear eligible photos can enter an unlocked draft. PDFs, uncertain totals, suspected duplicates and missing details need review. Verify handwriting and names against the original.
 - QR for a merchant code. Unlabeled UPI images can be detected automatically. Payment stays pending until Finance checks the actual transfer. No money is sent.
 - Wages 14/12/2026 to 20/12/2026 or Expenses 21/12/2026 to 31/12/2026 for a sheet photo or Excel file. Use explicit dates especially for older sheets. Without dates a labeled photo uses the receipt week or expense cycle. An Excel workbook can supply the work period or expense dates. Send one ULB and period at a time.
 - For a photographed expense sheet, review suggested dated category and amount rows, add omitted lines and confirm the comparison under Bill photos. Wage photo readings need confirmation against the source. Dense or unclear handwriting may require manual entry. For accurate totals use the private sheet links or structured Excel.
 
-No outgoing messages or bank integrations are enabled. Use training samples on temporary tunnels and a stable managed HTTPS endpoint for production.
+No bank integrations are enabled, and no message is sent unless replies are turned on. Use training samples on temporary tunnels and a stable managed HTTPS endpoint for production.

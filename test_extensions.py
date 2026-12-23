@@ -2633,6 +2633,101 @@ class SupervisorLinks(Base):
         with connect() as db:
             self.assertIsNone(wa.sender(db,number))
 
+    def test_whatsapp_words_strangers_replies_and_moving(self):
+        import hashlib
+        import hmac
+        import field_interakt as wa
+        from field_server import app as field_app
+        from unittest.mock import patch
+        self.assertEqual([wa.tag_of(x) for x in ("QR", "bills today", "मज़दूरी शीट", "\u092e\u095b\u0926\u0942\u0930\u0940", "खर्च", "hello", "")],
+                         ["qr", "bill", "wage", "wage", "expense", "", ""])
+        with connect() as db:
+            sid = db.execute("SELECT id FROM fs_supervisor WHERE id NOT IN (SELECT supervisor FROM fs_link)").fetchone()
+        sid = sid["id"] if sid else self.ok(self.acct.post("/api/supervisor-expenses/supervisors", json=dict(name="No Link Yet", pc_name="Demo PC", ulb="Sample Nagar Panchayat")))["id"]
+        number, stranger = "919999000072", "919999000099"
+        provider, n = TestClient(field_app), [0]
+        def message(phone, kind, text, image=None):
+            n[0] += 1
+            body = json.dumps(dict(type="message_received", timestamp="2026-03-24T08:10:00", data=dict(customer=dict(channel_phone_number=phone, traits=dict(name="Some Person")),
+                message=dict(id=f"words-{n[0]}", message_content_type=kind, message=text, media_url=image)))).encode()
+            self.ok(provider.post("/interakt", content=body, headers={"Interakt-Signature": "sha256=" + hmac.new(b"fixture", body, hashlib.sha256).hexdigest()}))
+        def settled(count):
+            for _ in range(80):
+                jobs = [j for j in self.ok(self.acct.get("/api/whatsapp-inbox"))["jobs"] if j["supervisor"] == sid]
+                if len(jobs) == count and all(j["state"] in ("Received", "Check") and j["replied"] for j in jobs):
+                    return jobs
+                time.sleep(.1)
+            self.fail(f"Not finished: {jobs}")
+        pictures, replies = {}, []
+        def answer(phone, words):
+            replies.append((phone, words))
+            return "Sent"
+        with patch.dict(os.environ, FIELD_INTERAKT_SECRET="fixture"), patch.object(wa, "fetch", side_effect=lambda url: pictures[url]), \
+                patch.object(wa, "send_reply", side_effect=answer), patch("supervisor_bills.read_text", return_value=""):
+            # A number nobody linked is shown to Accounts; its photo is not opened and it gets no reply.
+            message(stranger, "Image", "", "https://example.org/never-opened.jpg")
+            box = self.ok(self.acct.get("/api/whatsapp-inbox"))
+            self.assertEqual([(u["phone"], u["name"], u["messages"]) for u in box["unknown"]], [(stranger, "Some Person", 1)])
+            self.assertEqual(self.field.get("/api/whatsapp-inbox").status_code, 400)
+            # WhatsApp works for a supervisor who was never given a link.
+            self.ok(self.acct.post(f"/api/supervisor-links/interakt/{sid}", json=dict(phone=stranger)))
+            self.assertEqual(self.ok(self.acct.get("/api/whatsapp-inbox"))["unknown"], [])
+            self.ok(self.acct.post(f"/api/supervisor-links/interakt/{sid}", json=dict(phone=number)))
+            # "Wages" written first, then the photo without words.
+            pictures["https://example.org/1.jpg"] = self.picture(171)
+            message(number, "Text", "मज़दूरी 16/03/2026 to 21/03/2026")
+            message(number, "Image", "", "https://example.org/1.jpg")
+            job = settled(1)[0]
+            self.assertEqual((job["kind"], job["can_move"], job["replied"]), ("wage", False, "Sent"))
+            with connect() as db:
+                f = db.execute("SELECT period_start,period_end FROM fs_form WHERE supervisor=? AND kind='wage'", (sid,)).fetchone()
+                db.execute("DELETE FROM fs_interakt_hint"); db.commit()
+            self.assertEqual(tuple(f), ("2026-03-16", "2026-03-21"))
+            # A photo with no words that cannot be read is a bill to check. Accounts say it is an expense sheet.
+            pictures["https://example.org/2.jpg"] = self.picture(172)
+            message(number, "Image", "", "https://example.org/2.jpg")
+            job = settled(2)[0]
+            self.assertEqual((job["kind"], job["now_state"], job["can_move"]), ("bill", "To check", True))
+            self.assertEqual(self.acct.get(f"/api/whatsapp-inbox/{job['id']}/file").headers["content-type"], "image/jpeg")
+            url = f"/api/whatsapp-inbox/{job['id']}/move"
+            self.assertEqual(self.acct.post(url, json=dict(kind="bill")).status_code, 400)
+            self.assertEqual(self.acct.post(url, json=dict(kind="other")).status_code, 400)
+            self.assertIn("Expense sheet", self.ok(self.acct.post(url, json=dict(kind="expense", start="2026-03-11", end="2026-03-20")))["result"])
+            self.assertEqual(self.acct.post(url, json=dict(kind="qr")).status_code, 400, "Already filed as a sheet")
+            with connect() as db:
+                bills = db.execute("SELECT json_extract(guess,'$.whole_sheet') whole FROM fs_bill WHERE supervisor=?", (sid,)).fetchall()
+            self.assertEqual([b["whole"] for b in bills], [1])
+            # A file that cannot be opened waits for Accounts, and the supervisor is told so.
+            pictures["https://example.org/3.jpg"] = b"not a photo"
+            message(number, "Image", "Bill", "https://example.org/3.jpg")
+            job = settled(3)[0]
+            self.assertEqual((job["state"], bool(job["has_file"]), job["can_move"]), ("Check", False, False))
+        self.assertEqual([p for p, _ in replies], [number] * 3)
+        self.assertIn("Wage sheet received", replies[0][1])
+        self.assertIn("Bill received", replies[1][1])
+        self.assertIn("Accounts will check", replies[2][1])
+
+    def test_whatsapp_reply_is_one_short_message(self):
+        import field_interakt as wa
+        from unittest.mock import patch
+        self.assertEqual(self.acct.post("/api/whatsapp-inbox/reply-key", json=dict(key="A" * 20)).status_code, 400)
+        self.assertEqual(wa.send_reply("919999000073", "x"), "")
+        self.ok(self.sig.post("/api/whatsapp-inbox/reply-key", json=dict(key="fixture-key-000001")))
+        seen = []
+        real = httpx.Client
+        def client(**options):
+            def reply(request):
+                seen.append((str(request.url), request.headers["authorization"], json.loads(request.content)))
+                return httpx.Response(200, json=dict(result=True)) if len(seen) == 1 else httpx.Response(500)
+            return real(transport=httpx.MockTransport(reply))
+        with patch.object(wa.httpx, "Client", side_effect=client):
+            self.assertEqual([wa.send_reply("919999000073", "Bill received."), wa.send_reply("919999000073", "Again")], ["Sent", "Not sent"])
+        self.assertEqual(seen[0], (wa.REPLY_URL, "Basic fixture-key-000001",
+                                   dict(countryCode="+91", phoneNumber="9999000073", type="Text", data=dict(message="Bill received."))))
+        self.assertNotIn("fixture-key", json.dumps(self.ok(self.sig.get("/api/whatsapp-inbox"))))
+        self.ok(self.sig.post("/api/whatsapp-inbox/reply-key", json=dict(key="")))
+        self.assertFalse(self.ok(self.sig.get("/api/whatsapp-inbox"))["replies"])
+
     def test_whatsapp_manual_case(self):
         from unittest.mock import patch
         sid, phone, path = self.make("Import QA")

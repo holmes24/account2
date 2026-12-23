@@ -189,13 +189,12 @@ def build_router(user):
     def manual_import(sid: int, file: UploadFile = File(...), caption: str = Form(""), u=Depends(user)):
         import field_interakt as wa
         import hashlib
-        from database import audit
         se.writer(u)
         with connect() as db:
             try:
                 _, sup = wa.identity(db, sid)
             except PermissionError:
-                raise ValueError("Activate the supervisor link first.")
+                raise ValueError("Link this supervisor's WhatsApp number first.")
             fl.room(db, sup)
         raw = file.file.read(fl.MAX_PHOTO + 1)
         require(len(raw) <= fl.MAX_PHOTO, "File too large.")
@@ -203,9 +202,31 @@ def build_router(user):
         when = fl.today().isoformat()
         key = hashlib.sha256(f"local/{sid}/{when}".encode()+raw).hexdigest()
         with transaction() as db:
-            result = wa.route(db, sid, key, caption, when, media)
-            audit(db, u["id"], "Manually imported WhatsApp attachment", "fs_supervisor", sid, result)
-            return dict(result=result)
+            return dict(result=wa.by_hand(db, u, sid, key, caption, when, raw, media))
+
+    @r.get("/whatsapp-inbox")
+    def whatsapp_inbox(u=Depends(user)):
+        import field_interakt
+        with connect() as db:
+            return field_interakt.inbox(db, u)
+
+    @r.get("/whatsapp-inbox/{jid}/file")
+    def whatsapp_file(jid: int, u=Depends(user)):
+        import field_interakt
+        with connect() as db:
+            path, name = field_interakt.job_file(db, u, jid)
+        return FileResponse(path, filename=name, content_disposition_type="attachment" if name.endswith(".xlsx") else "inline")
+
+    @r.post("/whatsapp-inbox/{jid}/move")
+    def whatsapp_move(jid: int, p: dict, u=Depends(user)):
+        import field_interakt
+        return field_interakt.move(u, jid, p)
+
+    @r.post("/whatsapp-inbox/reply-key")
+    def whatsapp_reply_key(p: dict, u=Depends(user)):
+        import field_interakt
+        with transaction() as db:
+            return field_interakt.set_reply_key(db, u, p.get("key"))
 
     @r.post("/supervisor-links/address")
     def link_address(p: dict, u=Depends(user)):

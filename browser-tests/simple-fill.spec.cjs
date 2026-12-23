@@ -46,10 +46,12 @@ test('a supervisor types values beside each expense, day and team, and sends bot
  await page.getByRole('button',{name:/^Start/}).click();
  for(const [n,name,plates] of [[1,'Ravi','25'],[2,'Sunil','30']]){
   await button('Add team').click();
+  await expect(page.getByLabel('Worker name '+n,{exact:true})).toBeFocused(); // The new row takes the cursor by itself.
   await page.getByLabel('Worker name '+n,{exact:true}).fill(name);
   await page.getByLabel(name,{exact:true}).fill(plates);
  }
  await button('Add team').click();
+ await expect(page.getByLabel('Worker name 3',{exact:true})).toBeFocused();
  await page.locator('.fillRow',{has:page.getByLabel('Worker name 3',{exact:true})}).locator('input.box').fill('4');
  await expect(page.locator('.fillSum')).toContainText('59 plates');await fits();await shot('f4');
  await button('By team').click();await button('Sunil').click();

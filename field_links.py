@@ -57,7 +57,8 @@ FINISHED = "Accounts have already finished the sheet for these dates. Call them 
 
 def migrate(db):
     import field_interakt
-    db.executescript(SCHEMA + field_interakt.SCHEMA)
+    db.executescript(SCHEMA)
+    field_interakt.migrate(db)
     if "note" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_qr_upload)")}:
         db.execute("ALTER TABLE fs_qr_upload ADD COLUMN note TEXT NOT NULL DEFAULT ''")
 
@@ -105,13 +106,10 @@ def links(db, u):
         token = x.pop("token")
         x["state"] = "Off" if x["off"] else "On" if token else "No link"
         x["path"] = "/f/" + token if token and not x["off"] else ""
-    import field_interakt
     numbers = dict(db.execute("SELECT supervisor,phone FROM fs_interakt_sender"))
     for x in items:
         x["whatsapp"] = numbers.get(x["supervisor"], "")
-    recent = rows(db, """SELECT j.id,s.name,s.code,j.received,j.state,j.result FROM fs_interakt_job j
-                         JOIN fs_supervisor s ON s.id=j.supervisor ORDER BY j.id DESC LIMIT 30""")
-    return dict(items=items, address=address(db), interakt=bool(field_interakt.secret()), configure_webhook=u["role"]=="Signatory", incoming=recent)
+    return dict(items=items, address=address(db))
 
 
 def change_link(db, u, supervisor, action):

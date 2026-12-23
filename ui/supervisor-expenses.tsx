@@ -2,11 +2,12 @@ import {QrInbox,PaymentPicker,ComparisonQr} from './qr-inbox';
 import {CompanyQrAmount,ReviewPanel,LineTools,SheetFacts} from './review-flow';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
-import {Search,Plus,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
+import {MessageCircle,Search,Plus,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
 import {api,sum,Modal} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
 import {SupervisorLinks,SendBack} from './supervisor-links';
+import {WhatsAppInbox} from './whatsapp-inbox';
 import {PayPanel,StatePill,STATE_LABEL} from './supervisor-pay';
 import {Settlement,AdvancesSection} from './supervisor-settlement';
 
@@ -701,7 +702,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
   <datalist id="fs-pcs">{opts.pcs.map((x:string)=><option key={x} value={x}/>)}</datalist>
   <datalist id="fs-ulbs">{opts.ulbs.map((x:string)=><option key={x} value={x}/>)}</datalist>
   <Section title="Field supervisor expense sheets" sub="Type in the supervisors' paper forms here. Each supervisor has one sheet per expense period: a later bill for the same period is added to the same sheet."
-   actions={<>{canWrite&&<><button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button><button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button></>}{canWrite&&<button className="soft" onClick={()=>M({type:'links'})}><Smartphone size={15}/>Supervisor links</button>}<button className="soft" onClick={()=>M({type:'sups'})}><UsersRound size={15}/>PCs and field supervisors</button></>}>
+   actions={<>{canWrite&&<><button className="primary" onClick={()=>M({type:'bill'})}><Plus size={15}/>Enter bill</button><button className="soft" onClick={()=>M({type:'upload'})}><Upload size={15}/>Upload supervisor sheet</button></>}{canWrite&&<button className="soft" onClick={()=>M({type:'links'})}><Smartphone size={15}/>Supervisor links</button>}{canWrite&&<button className="soft" onClick={()=>M({type:'whatsapp'})}><MessageCircle size={15}/>WhatsApp</button>}<button className="soft" onClick={()=>M({type:'sups'})}><UsersRound size={15}/>PCs and field supervisors</button></>}>
    <div className="row gap wrap">
     <L label="ULB"><input list="fs-ulbs" placeholder="Type or select a ULB" value={ulb} onChange={e=>{setUlb(e.target.value);selectCycle(e.target.value?'ulb:'+e.target.value:'accounts',opts)}}/><select aria-label="ULB" value={ulb} onChange={e=>{
      const next=e.target.value;
@@ -773,6 +774,7 @@ export function SupervisorExpenses({user,initialOpen,onInitialOpenHandled}:any){
   {m?.type==='upload'&&<UploadForm opts={opts} preset={m.preset} close={()=>M(null)} saved={async(uid:number)=>{await loadUps();M({type:'compare',id:uid})}}/>}
   {m?.type==='compare'&&<CompareView key={m.id} id={m.id} canWrite={canWrite} close={()=>M(null)} changed={refresh} openSheet={(sid:number)=>M({type:'sheet',id:sid})}/>}
   {m?.type==='links'&&<SupervisorLinks close={()=>M(null)}/>}
+  {m?.type==='whatsapp'&&<WhatsAppInbox close={()=>M(null)} changed={refresh}/>}
   {m?.type==='sups'&&<FieldTeam canWrite={canWrite} close={()=>M(null)} changed={()=>{refresh();loadOpts()}}/>}
  </>;
 }

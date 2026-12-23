@@ -176,3 +176,10 @@
 .ps-lines input,.ps-lines select{padding:6px 7px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;font-size:.82rem;background:#fff}.ps-lines input[type=date]{width:128px}.ps-lines input:not([type=date]){width:84px}.ps-lines select{max-width:150px}.ps-lines .ps-empty{border-color:#e0a526;background:#fff8e6}
 @media(max-width:1000px){.photosheet{grid-template-columns:1fr}.ps-scroll{height:42vh}}
 .checkbox-list ul{margin:6px 0;padding-left:20px}.checkbox-list li{margin:3px 0}
+
+/* WhatsApp page */
+.wa-thumb{width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #d5dfe0;display:block}
+.wa-big{display:block;max-width:100%;max-height:46vh;margin:0 auto 14px;border-radius:8px}
+.wa-line{align-items:center;padding:8px 0;border-bottom:1px solid #e8eeee}
+.wa-steps{padding-left:20px;margin:0}.wa-steps li{margin-bottom:16px}.wa-steps code{overflow-wrap:anywhere}
+.wa-reply summary{cursor:pointer;font-size:12px;color:#51626b}

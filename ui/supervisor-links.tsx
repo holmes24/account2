@@ -7,8 +7,6 @@ import {DataTable,useLoad,ErrorText,Busy,L,Note,Section,stamp,ddmmyyyy} from './
 export function SupervisorLinks({close}:any){
  const [d,err,load]=useLoad<any>('supervisor-links',[]);
  const [msg,M]=useState(''),[web,W]=useState<string|null>(null),[edit,E]=useState(false);
- const [secret,setSecret]=useState('');
- const [chosen,choose]=useState<any>(null);
  const full=(path:string)=>(d.address||location.origin)+path;
  const copy=async(r:any,path:string)=>{
   try{await navigator.clipboard.writeText(full(path));M(`Link for ${r.name} copied.${d.address?' Send it only to them.':''}`)}
@@ -23,17 +21,6 @@ export function SupervisorLinks({close}:any){
    {d&&(d.address?<p className="muted small">Links open from any phone at <b>{d.address}</b>. This computer, FieldLedger and the “Start supervisor links” window must be running. <button className="textbtn small" onClick={()=>{W(d.address);E(true)}}>Change address</button></p>
     :<Note kind="warn">For now these links open only on this computer, so you can try them here. To let phones outside open them, run “Start supervisor links” in the FieldLedger folder. <button className="textbtn small" onClick={()=>{W('');E(true)}}>I have my own web address</button></Note>)}
    {edit&&<div className="row gap"><L label="Web address for supervisors"><input value={web||''} onChange={e=>W(e.target.value)} placeholder="https://…"/></L><Busy cls="soft" label="Save address" run={async()=>{await api('supervisor-links/address',{address:web});E(false);await load()}}/><button className="textbtn" onClick={()=>E(false)}>Cancel</button></div>}
-   {d&&<details className="wb-note"><summary>WhatsApp · Interakt {d.interakt?'· secret configured':'· setup needed'} · {d.incoming.length} recent messages</summary>
-    <p>Use the field server’s HTTPS address ending in <b>/interakt</b>. Only linked numbers can submit. Choose WhatsApp setup beside a supervisor to link a number or import a saved attachment.</p>
-    {d.address?.startsWith('https://')&&<p>Callback <code>{d.address}/interakt</code></p>}
-    {d.configure_webhook&&<div className="row gap wrap">
-     <L label="Interakt webhook secret"><input type="password" autoComplete="new-password" value={secret} onChange={e=>setSecret(e.target.value)} placeholder={d.interakt?'Saved · enter to replace':'Paste secret here'}/></L>
-     <Busy label="Save webhook secret" disabled={!secret.trim()} run={async()=>{await api('supervisor-links/webhook/secret',{secret});setSecret('');await load();M('Webhook secret saved locally. Send a test message from a linked number.')}}/>
-    </div>}
-    <button className="soft small" onClick={()=>load()}>Refresh messages</button>
-    {d.incoming.map(x=><p key={x.id}>{stamp(x.received)} · {x.name} ({x.code}) · {x.state} · {x.result}</p>)}
-   </details>}
-   {chosen&&<WhatsAppSetup key={chosen.supervisor} row={chosen} close={()=>choose(null)} load={load}/>}
    {msg&&<p role="status" className="wb-note">{msg}</p>}
    <DataTable rows={(d?.items||[]).map((x:any)=>({...x,id:x.supervisor}))} cols={[{key:'name',label:'Supervisor',render:(r:any)=><>{r.name}<small>{[r.code,r.ulb,r.pc_name&&'PC '+r.pc_name].filter(Boolean).join(' · ')}</small></>},
     {key:'state',label:'Link',render:(r:any)=><><span className={'pill '+(r.state==='On'?'good':'grey')}>{r.state==='On'?'Working':r.state==='Off'?'Turned off':'Not made yet'}</span>{r.state==='On'&&<small>{r.last_opened?'Last opened '+stamp(r.last_opened):'Not opened yet'}</small>}</>},
@@ -41,8 +28,7 @@ export function SupervisorLinks({close}:any){
     {key:'go',label:'',render:(r:any)=>r.state==='On'?<span className="row gap wrap"><button className="primary small" onClick={()=>copy(r,r.path)}><Copy size={13}/>Copy link</button>
       <button className="soft small" onClick={()=>copy(r,r.path+'#/new/wage')}>Copy wage sheet</button>
       <button className="soft small" onClick={()=>copy(r,r.path+'#/new/expense')} title="The sheet opens already filled with the bills and QRs recorded for the cycle">Copy expense sheet</button>
-      <button className="soft small" onClick={()=>{choose(r);M('');setTimeout(()=>document.getElementById('wa-setup')?.scrollIntoView({block:'center'}),60)}}>WhatsApp setup {r.whatsapp?'✓':''}</button>
-      {d.address&&<a className="soft small" target="_blank" rel="noopener noreferrer" href={`https://wa.me/${phone(r)}?text=${encodeURIComponent(words(r))}`}><MessageCircle size={13}/>WhatsApp</a>}
+      {d.address&&<a className="soft small" target="_blank" rel="noopener noreferrer" href={`https://wa.me/${phone(r)}?text=${encodeURIComponent(words(r))}`}><MessageCircle size={13}/>Send on WhatsApp</a>}
       <a className="soft small" target="_blank" rel="noopener" href={r.path}><ExternalLink size={13}/>Open</a>
       <Busy cls="textbtn small" label="Make new link" confirm={`Make a new link for ${r.name}? The old link stops working at once.`} run={async()=>{await act(r,'renew');M('New link made. Copy it and send it to '+r.name+'.')}}/>
       <Busy cls="textbtn small" label="Turn off" run={async()=>{await act(r,'off');M('Link turned off for '+r.name+'.')}}/></span>
@@ -76,29 +62,4 @@ export function WageInbox({start,openSheet,canWrite}:any){
      {r.comparison&&<button className="soft small" onClick={()=>openSheet(r.comparison)}>Open wage sheet</button>}
      {canWrite&&r.state==='New'&&<><button className="primary small" onClick={()=>start(r)}>Start wage sheet</button>{r.source==='form'&&<SendBack path={`supervisor-submissions/wages/${r.id}/return`} done={load}/>}<Busy cls="textbtn small" label="Not needed" run={async()=>{await api(`supervisor-submissions/wages/${r.id}/return`,{not_needed:true});await load()}}/></>}</span>}]}/>
  </Section>;
-}
-
-function WhatsAppSetup({row,load,close}:any){
- const [phone,P]=useState(row.whatsapp||row.phone||''),[result,R]=useState(''),[file,F]=useState<File|null>(null),[caption,C]=useState('');
- const bind=async(number:string)=>{await api('supervisor-links/interakt/'+row.supervisor,{phone:number});P(number);R(number?'WhatsApp number linked.':'Number removed.');await load()};
- return <section id="wa-setup" className="wb-note">
-  <div className="row gap wrap"><strong>{row.name} · {row.code} · {row.ulb}</strong><button className="soft small" onClick={close}>Close</button></div>
-  <div className="row gap wrap">
-   <L label="Verified WhatsApp number"><input type="tel" value={phone} placeholder="+91…" onChange={e=>P(e.target.value)}/></L>
-   <Busy label="Link number" disabled={!phone.trim()} confirm={'Have you verified this number belongs to '+row.name+'?'} run={()=>bind(phone.trim())}/>
-   <Busy cls="soft" label="Unlink" confirm="Stop receiving messages from this number?" run={()=>bind('')}/>
-  </div>
-  <h4>Import a saved WhatsApp attachment</h4>
-  <p>Manual import writes to this supervisor’s records. Use Bill, QR, Wages or Expenses. For sheet photos include both dates, e.g. Wages 14/12/2026 to 20/12/2026. QR uploads use today’s date and stay pending.</p>
-  <div className="row gap wrap">
-   <L label="Attachment"><input type="file" accept=".xlsx,.jpg,.jpeg,.png,.webp,.pdf" onChange={e=>{F(e.target.files?.[0]||null);R('')}}/></L>
-   <L label="Caption"><input value={caption} onChange={e=>C(e.target.value)} placeholder="Auto detect"/></L>
-   <Busy label="Import attachment" disabled={!file} run={async()=>{
-    if(!file)return;
-    R('');const data=new FormData();data.set('file',file);data.set('caption',caption);
-    const out=await api('supervisor-links/import/'+row.supervisor,data);R(out.result);await load();
-   }}/>
-  </div>
-  {result&&<p role="status"><b>{result}</b></p>}
- </section>
 }
