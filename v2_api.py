@@ -194,9 +194,9 @@ def _fooding_items(db, u) -> list[WorkItem]:
     for r in fr.list_rosters(db, u):
         raw = r["status"]
         status = {"Draft": "Draft", "Pending coordinator review": "Submitted", "Coordinator confirmed": "Verified", "Approved": "Approved",
-                  "On hold": "Held", "Rejected": "Rejected"}.get(raw, "Draft")
+                  "On hold": "Held", "Rejected": "Rejected", "Paid": "Paid", "Cancelled": "Closed"}.get(raw, "Draft")
         waiting = {"Draft": "Accounts", "Pending coordinator review": "Project coordinator", "Coordinator confirmed": "Signatory", "On hold": "Accounts"}.get(raw, "")
-        out.append(WorkItem(key=f"fooding-{r['id']}", type="fooding", id=r["id"], title=f"Weekly fooding · FR-{r['id']:05d}", who=r.get("person_name") or r.get("name") or "",
+        out.append(WorkItem(key=f"fooding-{r['id']}", type="fooding", id=r["id"], title=f"Weekly fooding · FR-{r['id']:05d}", who=r.get("worker_name") or "",
                             ulb=r.get("ulb") or "", period_from=r["week_start"], period_to=r["week_end"], amount=str(r.get("payable") or "0"), status=status,
                             raw_status=raw, waiting_on=waiting, updated=r.get("reviewed") or r.get("created") or ""))
     return out
@@ -295,7 +295,9 @@ def build_v2_router(user):
             for c in wc.listing(db, u, status="Approved"):
                 p = pay.get(str(c["id"])) or {}
                 paid = Decimal(str(p.get("paid_amount") or 0))
-                total = Decimal(str(c["total"]))
+                if p.get("linked") and not p["payees"]:
+                    continue
+                total = Decimal(str(p.get("direct_amount", c["total"])))
                 out.append(Payable(key=f"wage-{c['id']}", type="wage", id=c["id"], title=f"{c['wage_type']} · WC-{c['id']:05d}", who=c["ulb"],
                                    period_from=c["period_from"], period_to=c["period_to"], approved=fmt(total), paid=fmt(paid),
                                    left=fmt(max(total - paid, Decimal(0))), state=p.get("state") or "Unpaid"))

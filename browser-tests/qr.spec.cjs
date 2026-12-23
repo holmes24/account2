@@ -80,11 +80,13 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await form.getByRole('button',{name:'Send QR'}).click();
   await expect(page.getByText(/pending confirmation/)).toBeVisible();
   expect(Number((await sheet()).settlement.payable)).toBe(50);
-  await page.getByRole('button',{name:/View QR #/}).click();
+  // Other browser tests leave pending QRs in the shared workspace; act only on this supervisor's row.
+  const row=page.getByRole('table',{name:'Merchant QR uploads'}).getByRole('row').filter({hasText:'Inbox example'});
+  await row.getByRole('button',{name:/View QR #/}).click();
   await expect(page.getByRole('dialog').locator('img')).toBeVisible();
   await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
-  await page.getByLabel(/^Reference for QR/).fill('TEST-UTR-30');
-  await page.getByLabel(/^Paid for QR/).fill('30');
+  await row.getByLabel(/^Reference for QR/).fill('TEST-UTR-30');
+  await row.getByLabel(/^Paid for QR/).fill('30');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Confirm selected (1)'}).click();
   await expect(page.getByText(/1 awaiting allocation/)).toContainText('₹30.00 confirmed');
@@ -128,7 +130,7 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   // The same supervisor's final Excel can use the remaining balance from another week.
   const xlsx=await (await page.request.get(url+'/'+id+'/xlsx')).body();
   await page.getByRole('button',{name:"Compare with supervisor's sheet"}).click();
-  await page.getByLabel('Excel file (.xlsx)').setInputFiles({name:'report.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:xlsx});
+  await page.getByLabel('Excel file, or photo of the handwritten sheet').setInputFiles({name:'report.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:xlsx});
   await page.getByRole('button',{name:'Upload and compare'}).click();
   const picker=page.getByLabel('Expense for QR '+result.items[0].id);
   await expect(picker).toBeVisible();

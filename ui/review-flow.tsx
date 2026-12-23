@@ -158,7 +158,7 @@ export function NoticeBell({user,open}:any){
    <div className="pad">{d.items.length?d.items.map((i:any,k:number)=><button key={k} className={'rv-notice '+i.type+(i.mine?' mine':'')} onClick={()=>{S(false);open(i.entity,i.id)}}>
     {i.type==='remark'?<MessageSquareWarning size={17}/>:<Bell size={17}/>}
     <span><b>{i.title}</b> <span className="muted small">{period(i)}</span><br/>
-     {i.type==='remark'?<><span className={'pill '+(KIND_TONE[i.kind]||'grey')}>{i.kind}</span> {i.row_ref?<b>{i.row_ref}: </b>:null}{i.text} <span className="muted small">— {i.by_name}, {when(i.at)}</span>{i.reply&&<><br/><span className="small">Answer: {i.reply}</span></>}{i.action&&<><br/><b className="small">{i.action}</b></>}</>
+     {i.type==='fooding'?i.text:i.type==='remark'?<><span className={'pill '+(KIND_TONE[i.kind]||'grey')}>{i.kind}</span> {i.row_ref?<b>{i.row_ref}: </b>:null}{i.text} <span className="muted small">— {i.by_name}, {when(i.at)}</span>{i.reply&&<><br/><span className="small">Answer: {i.reply}</span></>}{i.action&&<><br/><b className="small">{i.action}</b></>}</>
       :<>{i.stage==='Not sent for checking'?'Received but not sent for checking':`Waiting for ${i.stage.toLowerCase()}`}{i.by?` (${i.by})`:''} · {i.working_days} working day{i.working_days===1?'':'s'}{i.late?<span className="pill red">Late</span>:null}{i.mine&&!i.late?<span className="pill blue">Your turn</span>:null}</>}
     </span></button>):<p className="muted">Nothing needs attention.</p>}</div>
   </Modal>}</>;
@@ -173,7 +173,7 @@ export function ReviewDesk({user,open}:any){
  return <Section title={pcs?'Sheets for your review':'Sheets being checked'} sub={pcs?'Wage and expense sheets of your team that are waiting for you. Open one to see it, add a remark or mark your review done.':'Every sheet sent for checking, with the stage it is at and how long it has waited. Each stage should be done within 3 working days.'} actions={<Reload load={load}/>}>
   <DataTable rows={(d?.items||[]).map((r:any)=>({...r,key:r.entity+r.id}))} empty={pcs?'Nothing is waiting for your review.':'No sheet is being checked right now.'} onRow={(r:any)=>pcs?Sum(r):open(r.entity,r.id)}
    cols={[{key:'title',label:'Sheet',render:(r:any)=><><b>{r.title}</b><small className="muted"> {period(r)}</small></>},
-    {key:'stage',label:'Now at',render:(r:any)=><>{r.stage}{r.mine&&<span className="pill blue">Your turn</span>}</>},
+    {key:'stage',label:'Now at',render:(r:any)=><>{r.stage} {r.mine&&<span className="pill blue">Your turn</span>}</>},
     {key:'working_days',label:'Waiting',num:true,render:(r:any)=><>{r.working_days} day{r.working_days===1?'':'s'}{r.late&&<span className="pill red">Late</span>}</>},
     {key:'open_remarks',label:'Open remarks',num:true,render:(r:any)=>r.open_remarks?<span className="pill amber">{r.open_remarks}</span>:'—'}]}/>
   {sum&&<SheetSummary entity={sum.entity} id={sum.id} user={user} close={()=>{Sum(null);load()}}/>}
@@ -225,7 +225,7 @@ export function Holidays({user,people}:any){
  return <Section title="Holidays and leave" sub="Days that do not count towards the 3-working-day limit. Sundays never count. Leave of a coordinator counts only for their own reviews.">
   {fin&&<div className="fields six"><L label="From"><input type="date" value={f.day} onChange={x=>F({...f,day:x.target.value})}/></L><L label="To (optional)"><input type="date" value={f.to} onChange={x=>F({...f,to:x.target.value})}/></L>
    <L label="Holiday name"><input value={f.name} onChange={x=>F({...f,name:x.target.value})} placeholder="e.g. Diwali"/></L>
-   <L label="Or: who is on leave"><select value={f.person} onChange={x=>F({...f,person:x.target.value})}><option value="">Holiday for everyone</option>{(people||[]).filter((p:any)=>['PCS','Accounts','Signatory'].includes(p.role)).map((p:any)=><option key={p.id} value={p.id}>{p.name}</option>)}</select></L>
+   <L label="Or: who is on leave"><select value={f.person} onChange={x=>F({...f,person:x.target.value})}><option value="">Holiday for everyone</option>{(people||[]).map((p:any)=><option key={p.id} value={p.id}>{p.name} · {p.role}</option>)}</select></L>
    <div className="row" style={{alignItems:'end'}}><button className="primary" onClick={add}><Plus size={14}/>Add</button></div></div>}
   <ErrorText e={e||err}/>
   <DataTable search={false} rows={d?.items||[]} empty="No holidays or leave entered." cols={[{key:'day',label:'Date',date:true},{key:'name',label:'Holiday'},{key:'person_name',label:'On leave',render:(r:any)=>r.person_name||'Everyone'},

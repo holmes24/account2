@@ -261,10 +261,12 @@ def build_router(user):
     @r.get("/expense-exceptions")
     def expense_exceptions(u=Depends(user)):
         se.writer(u)
+        import field_links as fl
         with connect() as db:
             return dict(db.execute(f"""SELECT
                 (SELECT count(*) FROM fs_bill WHERE status='To check') bills,
                 (SELECT count(*) FROM fs_upload WHERE status='Open') comparisons,
+                {fl.waiting_wages(db)} wages,
                 (SELECT count(*) FROM fs_qr_upload WHERE dismissed IS NULL AND paid IS NULL) pending,
                 (SELECT count(*) FROM fs_qr_upload q WHERE dismissed IS NULL AND {inbox.AVAILABLE}>0) unmatched,
                 (SELECT count(*) FROM fs_adjust h JOIN fs_expense_sheet e ON e.id=h.sheet
@@ -813,9 +815,17 @@ def build_router(user):
     # ---------------- Registers, dashboard, audit and reports ----------------
     import registers as rg
 
+    @r.get("/management/payments")
+    def management_payments(start: str, end: str, ulb: str = "", u=Depends(user)):
+        from financial_insights import compare_payments
+        with connect() as db:
+            db.execute("BEGIN")
+            return compare_payments(db, u, start, end, ulb)
+
     @r.get("/dashboard")
     def dashboard(start: str = "", end: str = "", ulb: str = "", u=Depends(user)):
         with connect() as db:
+            db.execute("BEGIN")  # one read snapshot across all payment sources
             return rg.dashboard(db, u, start, end, ulb)
 
     @r.get("/registers/advances")
@@ -847,6 +857,7 @@ def build_router(user):
     def report(name: str, format: str = "json", ulb: str = "", person: str = "", pcs: str = "", start: str = "", end: str = "", status: str = "", u=Depends(user)):
         filters = dict(ulb=ulb, person=person, pcs=pcs, start=start, end=end, status=status)
         with connect() as db:
+            db.execute("BEGIN")
             title, headers, data = rg.report(db, u, name, filters)
         if format == "json":
             return {"title": title, "headers": headers, "rows": data}

@@ -1,6 +1,8 @@
 # FieldLedger
 
-FieldLedger is a local accounts workbench for waste-management field teams. Open http://127.0.0.1:8784 on the computer running the server. The installed Windows copy includes its Python environment and compiled React frontend.
+FieldLedger is a local accounts workbench for waste-management field teams. Open http://127.0.0.1:8784 on the computer running the server. This branch includes the compiled React frontend. Install Python 3.12 on the host.
+
+**Home and office access** — follow [Private access](docs/PRIVATE_ACCESS.md) to run one shared workspace without Codex. Use **Start private FieldLedger.cmd** for that workspace. The original launcher still opens a separate local installation. See [Progress and review](PROGRESS.md) for changes, verification and remaining risks.
 
 ## Try the worksheets
 
@@ -94,7 +96,9 @@ Wage comparison can load saved field-worker XLSX, XLS or CSV files directly from
 
 For optional local language-model extraction, configure `FIELDLEDGER_OLLAMA_MODEL` with an installed model and run Ollama on the same host at port 11434. The worker asks for source-linked draft lines when ordinary extraction yields none. Accounts reviews all draft amounts. Without a configured model, spreadsheet parsing, PDF extraction, OCR and rule-based draft suggestions operate locally.
 
-WhatsApp export upload works without credentials. For live intake, configure an authorized Meta Business number, a reachable HTTPS webhook routed to `/api/whatsapp`, and these server environment variables before starting the service:
+For **Interakt supervisor submissions**, follow the [mobile and Interakt setup](docs/SUPERVISOR_MOBILE.md). Use the separate field server callback `/interakt` and verified sender mapping under Expenses → Supervisor links. Keep the Accounts server private. Use the latest HTTPS address displayed by the field server, and stop the training tunnel after practice.
+
+The following configuration is for the separate Meta document inbox. WhatsApp export upload works without credentials. For live intake, configure an authorized Meta Business number, a reachable HTTPS webhook routed to `/api/whatsapp`, and these server environment variables before starting the service:
 
 | Variable | Purpose |
 | --- | --- |
@@ -119,6 +123,8 @@ WhatsApp media and text attach to the Accounts inbox. The sender reference and p
 | intake.py | Extraction worker, OCR, template readers, ZIP handling and optional local model |
 | comparison.py | Source-row work-count reconciliation |
 | field_wages.py | Structured field-worker daily wage sheet reader |
+| field_links.py, field_routes.py | Private supervisor links: phone sheets, bills, QRs and their web addresses (ui/field.tsx is the phone page) |
+| field_server.py | Separate small server that shows only the supervisor pages to outside phones |
 | wage_approvals.py | Saved wage approval sheets and review status |
 | ui/ | React and TypeScript interface |
 | static/ | Browser bundle, stylesheet and app entry point |
@@ -131,7 +137,7 @@ This install is intended for a local Accounts pilot. Shared field access needs a
 
 ## Moving to another computer
 
-Use a fresh clone for a private transfer. The older bundled data-snapshot is a separate test snapshot without your current logins. Git pulls do not synchronize live data.
+Use a fresh clone for a private transfer. This branch excludes the legacy data snapshot. Git pulls do not synchronize live data.
 
 1. Clone the repository and follow the Python 3.12 setup above.
 2. Before starting the app, use 7-Zip to extract the separately transferred AES archive into the project root. Confirm that data/accounts.sqlite3 and data/files exist directly inside the project. Never overwrite another workspace.

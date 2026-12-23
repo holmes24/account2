@@ -358,3 +358,12 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
 .qri-picker .qri-payment input[inputmode=decimal]{text-align:right}
 .match-payments .qri-payment{min-width:122px}
 .qri-option label:has(input[type=checkbox]){display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+
+/* Secondary text in tables stays smaller than the main text. */
+table.dt td small{font-size:.74rem;color:#64748b}table.dt td small.warn{color:var(--amber)}
+.approvalPath{display:flex;flex-wrap:wrap;gap:8px 22px;margin:4px 0 12px}.approvalPath>div{display:flex;align-items:center;gap:8px}.approvalPath b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#e6f4f2;color:#0f766e;font-size:.76rem}
+.rosterIntroIcon{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:9px;background:#e6f4f2;color:#0f766e}.rosterIntro h2{margin:0 0 3px}.rosterIntro p{margin:0}
+.empty>button{margin-top:12px}
+.demoflag{background:#fff4dc;border:1px solid #f0dfb6;color:#76531a;border-radius:999px;padding:4px 11px;font-size:.78rem;font-weight:650;white-space:nowrap}
+.checklist{margin:6px 0;padding-left:18px}
+.checklist li{margin:4px 0}

@@ -293,10 +293,20 @@ def unused(db,pm):
     assigned=sum((Decimal(r[0]) for r in db.execute("SELECT a.amount FROM allocation a JOIN claim c ON c.id=a.claim WHERE a.payment=? AND c.kind!='Advances'",(pm["id"],))),Decimal(0))
     return Decimal(pm["amount"])-assigned
 
+def check_wage_payment(db, cid):
+    # Older workspaces can contain a claim and a direct transfer for the same payee.
+    paid = db.execute("""SELECT w.comparison FROM wage_comparison_payee y
+                         JOIN wage_payment w ON w.payee=y.id
+                         WHERE y.claim=? AND w.reversed IS NULL LIMIT 1""", (cid,)).fetchone()
+    if paid:
+        raise ValueError(f"FL-{int(cid):05d} already has a direct wage payment on WC-{paid[0]:05d}. Review Payment checks.")
+
+
 def allocate(db,u,p):
     finance(u)
     c=detail(db,u,p["claim"]); pm=one(db,"SELECT * FROM payment WHERE id=?",(p["payment"],))
     require(c["stage"]=="Approved","Approve the claim before allocating a payment.")
+    if c["kind"]=="Wages": check_wage_payment(db,c["id"])
     require(pm["person"]==c["person"] and pm["type"]!="Employee paid","Only a matching company payment can reduce a payable.")
     if pm["type"]=="Bank payment" or c["kind"]=="Advances":
         require(pm["beneficiary"]==c["beneficiary"],"The beneficiary must match the approved request.")

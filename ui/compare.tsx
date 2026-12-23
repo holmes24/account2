@@ -62,13 +62,13 @@ export function Compare({s,close,finish}:any){
   try{
    const result=await api('wage-approval-sheets',{comparisons});
    const res=await fetch('/api/wage-approval-sheets/'+result.id+'/xlsx');
-   if(!res.ok)throw Error('The sheet was saved, but the Excel download failed. Find it in Reports → Workbook approvals.');
+   if(!res.ok)throw Error('The sheet was saved, but the Excel download failed. Find it in Reports → Wage approval sheets.');
    const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Wages-approval.xlsx';a.click();URL.revokeObjectURL(url);
    await finish();
   }catch(x:any){E(x.message||'Could not save the approval sheet.');B(false)}
  }
 
- return <Modal title="Compare wage sheets" sub="Choose the field sheet and matching Scanify/Accounts workbook. This saves an approval Excel in Reports → Workbook approvals. It does not create a wage claim or record a payment." wide onClose={close}>
+ return <Modal title="Compare wage sheets" sub="Choose the field sheet and matching Scanify/Accounts workbook. This saves an approval Excel in Reports → Wage approval sheets. It does not create a wage claim or record a payment." wide onClose={close}>
   <div className="workflowNotice"><b>What this does</b><span>Reads both sources · compares H/S/L/D/M · uses the lower count in each category · calculates at the Accounts rate · saves the final approval sheet.</span></div>
   <Form label="Compare sources" cancel={close} onSave={async d=>{
    const payees=parseNames(fieldPayees);const persons=Number(fieldPersons||payees.length||1);
@@ -80,7 +80,7 @@ export function Compare({s,close,finish}:any){
    const next=await api('compare',p);K(p);D(next);A('');C(null);
    if(next.suggested_row)await runComparison(next.suggested_row,p);
   }}>
-   <div className="linebox full"><h3>1. Choose both source files</h3><p className="muted">Choose the supervisor’s sheet or photo and the matching Scanify/Accounts workbook. Saved files in Document inbox can be reused.</p>{sources.length===0&&<p className="flag">No saved files yet. Add the field sheet and Scanify workbook to Document inbox once, then select them here.</p>}<div className="fields" style={{marginTop:12}}>
+   <div className="linebox full"><h3>1. Choose both source files</h3><p className="muted">Choose the supervisor’s sheet or photo and the matching Scanify/Accounts workbook. Saved files in Uploaded files can be reused.</p>{sources.length===0&&<p className="flag">No saved files yet. Add the field sheet and Scanify workbook to Uploaded files once, then select them here.</p>}<div className="fields" style={{marginTop:12}}>
     <Field full name="fielddoc" label="Field worker sheet or photo" options={sources} value={fieldDoc} onChange={e=>selectFieldDoc(e.target.value)}/>
     {fieldSource?.records?.length>1&&<Field full name="fieldrecord" label="Worker/group found in field source" options={fieldSource.records.map((r:any)=>[r.key,`${r.identity} · ${r.ulb||'ULB missing'} · ${r.period||'period missing'}`])} value={selectedField} onChange={e=>{const r=fieldSource.records.find((x:any)=>x.key===e.target.value);if(r){invalidateComparison();applyFieldRecord(r,fieldSource.ocr)}}}/>}
     <Field full name="systemdoc" label="Scanify / Accounts workbook" options={books} value={systemDoc} onChange={e=>{invalidateComparison();SD(e.target.value)}}/>

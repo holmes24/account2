@@ -56,11 +56,12 @@ def get_roster(db, u, ident):
     require(_visible(u, roster), "This fooding roster belongs to another team.")
     return _hydrate(db, roster)
 
-def _build(db, u, p, exclude=None):
+def _build(db, u, p, exclude=None, ulb=None, pcs=None):
+    """ulb and pcs: the place and coordinator written on the week's list, when they differ from the worker's own."""
     finance(u)
     worker = one(db, "SELECT * FROM person WHERE id=?", (p.get("person"),))
-    ulb = clean(p.get("ulb"), 120)
-    require(ulb and ulb.casefold() == worker["ulb"].casefold(), "Choose the worker’s assigned ULB.")
+    listed, ulb = ulb, clean(ulb or p.get("ulb"), 120)
+    require(ulb and (listed or ulb.casefold() == worker["ulb"].casefold()), "Choose the worker’s assigned ULB.")
     start = day(p.get("week_start"))
     begin = date.fromisoformat(start)
     require(begin.weekday() == 0, "A weekly fooding roster must start on Monday.")
@@ -102,19 +103,23 @@ def _build(db, u, p, exclude=None):
     require(not existing, "A roster already exists for this worker and week.")
     payload = dict(rates=normalized_rates, days=normalized_days, previous_week=previous_week,
                    adjustment_reason=reason, account_note=note)
-    for key in ("prepared_from", "review_required", "changed_days", "rate_policy", "rate_change"):
+    if Decimal(p.get("leave_deduction") or "0") > 0:  # the part of the adjustment that came from recorded leave
+        payload["leave_deduction"] = fmt(min(amount(p["leave_deduction"]), adjustment))
+    for key in ("prepared_from", "review_required", "changed_days", "rate_policy", "rate_change", "leave_note"):
         if p.get(key) not in (None, "", []):
             payload[key] = p[key]
-    return dict(person=worker["id"], pcs=worker["pcs"], ulb=ulb, week_start=start, week_end=end, gross=fmt(gross),
+    return dict(person=worker["id"], pcs=pcs or worker["pcs"], ulb=ulb, week_start=start, week_end=end, gross=fmt(gross),
                 adjustment=fmt(adjustment), payable=fmt(gross-adjustment), payload=json.dumps(payload), source=source)
 
 
-def create_roster(db, u, p):
-    fields = _build(db, u, p)
+def create_roster(db, u, p, ulb=None, pcs=None):
+    fields = _build(db, u, p, ulb=ulb, pcs=pcs)
     ulb, start, gross = fields["ulb"], fields["week_start"], Decimal(fields["gross"])
     ident = insert(db, "fooding_roster", status="Draft", creator=u["id"], created=now(), **fields)
     from database import audit
     audit(db, u["id"], "Prepared weekly fooding roster", "fooding_roster", ident, f"{ulb} · {start} · {fmt(gross)}")
+    from fooding_weeks import apply_leave
+    apply_leave(db, u, ident)
     return ident
 
 def edit_roster(db, u, ident, p):
@@ -123,13 +128,15 @@ def edit_roster(db, u, ident, p):
     require(r["status"] == "Draft", "Only a draft roster can be edited. Hold and resume it to return it to draft.")
     require(int(p.get("version", 0)) == r["version"], "This roster changed. Refresh and review it again.")
     old = json.loads(r["payload"] or "{}")
-    for key in ("prepared_from", "review_required", "changed_days", "rate_policy", "rate_change"):
+    for key in ("prepared_from", "review_required", "changed_days", "rate_policy", "rate_change", "leave_deduction", "leave_note"):
         if key in old and key not in p:
             p[key] = old[key]
-    fields = _build(db, u, {**p, "person": r["person"], "ulb": r["ulb"], "week_start": r["week_start"]}, exclude=ident)
+    fields = _build(db, u, {**p, "person": r["person"], "week_start": r["week_start"]}, exclude=ident, ulb=r["ulb"], pcs=r["pcs"])
     db.execute("UPDATE fooding_roster SET " + ",".join(f"{k}=?" for k in fields) + ",version=version+1 WHERE id=?", (*fields.values(), ident))
     from database import audit
     audit(db, u["id"], "Edited weekly fooding roster", "fooding_roster", ident, f"{r['gross']} -> {fields['gross']}")
+    from fooding_weeks import apply_leave
+    apply_leave(db, u, ident)
     return ident
 
 
@@ -163,7 +170,14 @@ def roster_action(db, u, ident, p):
     require(int(p.get("version", 0)) == r["version"], "This roster changed. Refresh and review it again.")
     action = clean(p.get("action"))
     note = clean(p.get("note"), 1000)
+    # A coordinator without a login is recorded by Accounts, who must write what the coordinator said.
+    behalf = bool(p.get("on_behalf")) and u["role"] in {"Accounts", "Signatory"}
     transitions = {
+        "Coordinator hold": ({"Pending coordinator review", "Coordinator confirmed"}, "On hold"),
+        "Release": ("On hold", "Coordinator confirmed"),
+        "Ask change": ("Pending coordinator review", "Draft"),
+        "Cancel": ({"Draft", "Pending coordinator review", "Coordinator confirmed", "Approved", "On hold"}, "Cancelled"),
+        "Uncancel": ("Cancelled", "Draft"),
         "Submit": ("Draft", "Pending coordinator review"),
         "Confirm": ("Pending coordinator review", "Coordinator confirmed"),
         "Approve": ("Coordinator confirmed", "Approved"),
@@ -177,34 +191,58 @@ def roster_action(db, u, ident, p):
         require(r["status"] == allowed, "This roster is not at the right step for that action.")
     else:
         require(r["status"] in allowed, "This roster is not at the right step for that action.")
-    if action in {"Submit", "Hold", "Resume", "Reject"}:
+    if action in {"Submit", "Hold", "Resume", "Reject", "Cancel", "Uncancel"}:
         finance(u)
+    if action == "Submit":
+        require(r["pcs"] is not None, "Assign a Project Coordinator first.")
+    coordinator = action in {"Confirm", "Coordinator hold", "Release", "Ask change"}
+    if coordinator:
+        require((u["role"] == "PCS" and u["id"] == r["pcs"]) or behalf, "Only the assigned Project Coordinator can confirm this roster."
+                if action == "Confirm" else "Only the assigned Project Coordinator can do this.")
+        require(not behalf or len(note) >= 3, "Write what the coordinator said, and how (for example: WhatsApp, 3 Aug).")
+    if action == "Release":
+        require(r["held_by"] == "Coordinator", "Accounts put this on hold. Return it to draft to continue.")
     if action == "Submit" and json.loads(r["payload"] or "{}").get("review_required"):
         require(p.get("eligibility_reviewed") is True and note,
                 "This roster was copied from the previous week. Confirm that you reviewed leave, additions, exits and meal changes, and note what changed.")
     if action == "Confirm":
-        require(u["role"] == "PCS" and u["id"] == r["pcs"], "Only the assigned Project Coordinator can confirm this roster.")
         if Decimal(r["adjustment"]) > 0:
             require(note, "Confirm the previous-week attendance or issue before applying this adjustment.")
     if action == "Approve":
         sign(u)
         require(r["pcs"] is not None, "Assign a Project Coordinator before approval.")
-    if action in {"Hold", "Reject"}:
-        require(note, "Give a reason for holding or rejecting this roster.")
+    if action in {"Hold", "Reject", "Coordinator hold", "Ask change", "Cancel"}:
+        require(note, {"Ask change": "Say what should change.", "Cancel": "Give a reason for cancelling."}.get(action, "Give a reason for holding or rejecting this roster."))
     payload = json.loads(r["payload"] or "{}")
-    if action == "Confirm" and note:
+    if action in {"Confirm", "Release"} and note:
         payload["coordinator_confirmation"] = note
     elif action == "Approve" and note:
         payload["approval_note"] = note
-    elif action == "Hold" and note:
+    elif action == "Cancel":
+        payload["cancel_reason"] = note
+    elif action in {"Hold", "Coordinator hold"} and note:
         payload["hold_reason"] = note
     elif action == "Reject" and note:
         payload["rejection_reason"] = note
-    reviewer = u["id"] if action in {"Confirm", "Approve", "Hold", "Reject"} else r["reviewer"]
-    db.execute("UPDATE fooding_roster SET status=?,reviewer=?,reviewed=?,note=?,payload=?,version=version+1 WHERE id=?",
-               (target, reviewer, now() if reviewer else r["reviewed"], note or r["note"], json.dumps(payload), ident))
+    reviewer = u["id"] if action in {"Confirm", "Approve", "Hold", "Reject", "Coordinator hold", "Release", "Ask change", "Cancel"} else r["reviewer"]
+    held_by = "" if target != "On hold" else "Coordinator" if coordinator else "Accounts"
+    db.execute("UPDATE fooding_roster SET status=?,reviewer=?,reviewed=?,note=?,payload=?,held_by=?,version=version+1 WHERE id=?",
+               (target, reviewer, now() if reviewer else r["reviewed"], note or r["note"], json.dumps(payload), held_by, ident))
+    if coordinator:
+        word = {"Confirm": "Approved", "Coordinator hold": "Hold", "Release": "Released", "Ask change": "Change asked"}[action]
+        db.execute("UPDATE fooding_roster SET coord_decision=?,coord_note=?,coord_by=?,coord_at=?,coord_seen=? WHERE id=?",
+                   (word, note, u["id"], now(), 1 if behalf else 0, ident))
+    elif action in {"Submit", "Resume", "Uncancel"}:  # the coordinator has to answer again
+        db.execute("UPDATE fooding_roster SET coord_decision='',coord_note='',coord_by=NULL,coord_at='',coord_seen=1 WHERE id=?", (ident,))
     from database import audit
-    audit(db, u["id"], action + " weekly fooding roster", "fooding_roster", ident, note)
+    audit(db, u["id"], action + " weekly fooding roster", "fooding_roster", ident, ("On the coordinator's behalf: " if coordinator and behalf else "") + note)
+    from fooding_weeks import apply_leave, leave_due
+    if action in {"Cancel", "Reject"}:  # a leave deduction on this list goes to the person's next draft instead
+        for x in rows(db, "SELECT id FROM fooding_roster WHERE person=? AND status='Draft' ORDER BY week_start", (r["person"],)):
+            apply_leave(db, u, x["id"])
+    if action == "Uncancel":
+        apply_leave(db, u, ident)
+        require(leave_due(db, r["person"]) >= 0, "Its leave deduction was already taken on another list. Open that list first.")
     return ident
 
 def roster_xlsx(roster):
@@ -237,8 +275,8 @@ def roster_xlsx(roster):
     sheet.append(["Adjustment reason", payload.get("adjustment_reason", "")])
     sheet.append(["Previous week reference", payload.get("previous_week", "")])
     sheet.append(["Accounts note", payload.get("account_note", "")])
-    sheet.append(["Coordinator confirmation", payload.get("coordinator_confirmation", "Pending") if roster["status"] in {"Coordinator confirmed", "Approved"} else "Pending"])
-    sheet.append(["Approved by", roster.get("reviewer_name", "") if roster["status"] == "Approved" else "Pending"])
+    sheet.append(["Coordinator confirmation", payload.get("coordinator_confirmation", "Pending") if roster["status"] in {"Coordinator confirmed", "Approved", "Paid"} else "Pending"])
+    sheet.append(["Approved by", roster.get("reviewer_name", "") if roster["status"] in {"Approved", "Paid"} else "Pending"])
     sheet.append(["Approval note", payload.get("approval_note", "")])
     sheet.freeze_panes = "A6"
     sheet.auto_filter.ref = f"A5:F{5+len(payload['days'])}"

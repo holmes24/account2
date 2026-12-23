@@ -264,7 +264,7 @@ def status(db):
         state = "Not tested"
     return dict(
         state=state, token_configured=bool(secret), token_source=origin,
-        token_refresh="Not available: the token-generation endpoint and its request contract are not confirmed.",
+        token_refresh="Not automatic. When Scanify gives a new token, a Signatory pastes it here.",
         settings=cfg, locked_settings=[k for k in DEFAULTS if os.environ.get(ENV[k])],
         house_configured=bool(cfg["house_url"]), running_jobs=running, cached_snapshots=cached,
         last_ulb_sync=ulb_sync, last_test=dict(last_test) if last_test else None,
@@ -289,7 +289,7 @@ def request(cfg, kind, headers=None, sleep=time.sleep):
     """GET one Scanify endpoint. Headers other than Authorization are request parameters."""
     secret, _ = token()
     if not secret:
-        raise ScanifyError("Scanify is not configured. Set SCANIFY_TOKEN on the server or save a token in Integrations.")
+        raise ScanifyError("Scanify is not configured. Set SCANIFY_TOKEN on the server or save a token under Scanify connection.")
     url = _url(cfg, kind)
     timeout = httpx.Timeout(float(cfg["read_timeout"]), connect=float(cfg["connect_timeout"]))
     retries = int(cfg["retries"])
@@ -311,7 +311,7 @@ def request(cfg, kind, headers=None, sleep=time.sleep):
         code = response.status_code
         if code in (401, 403):
             raise AuthError(f"Scanify refused the bearer token (HTTP {code}). Replace the token in server configuration. "
-                            "Automatic token refresh is not available until the token endpoint contract is confirmed.")
+                            "Ask Scanify for a new token and paste it under Scanify connection.")
         if code in (408, 429, 500, 502, 503, 504):
             last = f"Scanify returned HTTP {code}."
             continue
@@ -618,7 +618,7 @@ def create_job(db, u, p, retry_of=None):
             require(targets and targets <= active_ids, "Choose active ULBs from the list.")
         params["app_ids"] = sorted(targets)
     secret, _ = token()
-    require(secret, "Scanify is not configured. Set the bearer token in Integrations or import an Excel export instead.")
+    require(secret, "Scanify is not configured. Set the bearer token under Scanify connection or import an Excel export instead.")
     if kind == "property_counts":
         require(settings(db)["house_url"], "The House Scanify details URL is not configured. Import an Excel export, or set the URL after the provider confirms it.")
     text = json.dumps(params, sort_keys=True)
@@ -781,7 +781,7 @@ def import_file(db, u, p):
     require(kind in {"property_counts", "fe_work"}, "Excel import supports property counts and FE work.")
     doc = allow_doc(db, u, p.get("doc"))
     ext = Path(doc["name"]).suffix.lower()
-    require(ext in {".xlsx", ".xls", ".csv"}, "Choose an XLSX, XLS or CSV export from Document intake.")
+    require(ext in {".xlsx", ".xls", ".csv"}, "Choose an XLSX, XLS or CSV export from Uploaded files.")
     tables = sheet_data((DATA / "files" / doc["digest"]).read_bytes(), ext)
     items, header = [], None
     for _, table in tables:

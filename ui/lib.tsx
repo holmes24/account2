@@ -7,7 +7,9 @@ export async function api(path:string,data?:any){
  const res=await fetch('/api/'+path,options);const body=await res.json();if(!res.ok)throw Error(typeof body.detail==='string'?body.detail:'Request could not be completed.');return body;
 }
 export const dateStr=(dt=new Date())=>[dt.getFullYear(),String(dt.getMonth()+1).padStart(2,'0'),String(dt.getDate()).padStart(2,'0')].join('-');
-export function shortDate(d){if(!d)return '—';const m=String(d).slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:String(d)}
+/** The day in India. Saved times are in UTC, so late-night work would otherwise show the day before; a date alone stays as it is. */
+export const indiaDay=(d:any)=>{const s=String(d||'');if(s.length>10&&/(Z|[+-]\d\d:?\d\d)$/.test(s)){const t=new Date(s);if(!isNaN(t.getTime()))return new Date(t.getTime()+330*60000).toISOString().slice(0,10)}return s.slice(0,10)};
+export function shortDate(d){if(!d)return '—';const m=indiaDay(d).match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:String(d)}
 export function money(v){const [a,b]=String(v??'0').split('.');return (a.startsWith('-')?'−₹':'₹')+BigInt(a.replace('-','')||'0').toLocaleString('en-IN')+(b?'.'+b:'')}
 export function sum(values){const scale=Math.max(0,...values.map(v=>(String(v).split('.')[1]||'').length));const n=values.reduce((a,v)=>{let [h,f='']=String(v).split('.');return a+BigInt(h+f.padEnd(scale,'0'))},0n);const negative=n<0n;let s=String(negative?-n:n).padStart(scale+1,'0');return (negative?'-':'')+(scale?s.slice(0,-scale)+'.'+s.slice(-scale):s)}
 export const formData=e=>Object.fromEntries(new FormData(e.currentTarget).entries());

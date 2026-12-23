@@ -1,0 +1,23 @@
+const {test,expect}=require('./fixture.cjs');
+test('new bank holder follows the employee until manually overridden',async({page})=>{
+ const session=await (await page.request.get('/api/session')).json();
+ expect((await page.request.post(session.setup?'/api/setup':'/api/login',{data:{name:'Test accounts',login:'browser-qa',password:'local-browser-fixture'}})).ok()).toBeTruthy();
+ await page.route('**/api/bank-details/employees*',route=>route.fulfill({json:{employees:[{name:'Demo Worker',code:'17',source:'Scanify',ulb:'North'}],ulbs:['North']}}));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Find a page'}).click();
+ const search=page.getByRole('combobox',{name:'Search pages'});
+ await search.fill('bank details');
+ await search.press('Enter');
+ await page.getByRole('button',{name:'Add bank details',exact:true}).click();
+ const form=page.locator('.bankform');
+ const employee=form.getByRole('combobox',{name:/Employee name/});
+ const holder=form.getByLabel(/Account holder name/);
+ await employee.fill('Demo');
+ await expect(holder).toHaveValue('Demo');
+ await form.getByRole('option',{name:/Demo Worker/}).click();
+ await expect(holder).toHaveValue('Demo Worker');
+ await holder.fill('Family Member');
+ await employee.fill('New Worker');
+ await expect(holder).toHaveValue('Family Member');
+ await expect(form.getByLabel(/Worker code/)).toHaveValue('');
+});

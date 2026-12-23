@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "esbuild ui/main.tsx --bundle --minify --outfile=static/app.js",
+    "build": "esbuild ui/main.tsx --bundle --minify --outfile=static/app.js && esbuild ui/field.tsx --bundle --minify --outfile=static/field.js",
     "test:browser": "playwright test",
     "devtools": "chrome-devtools-mcp --isolated --no-usage-statistics"
   },

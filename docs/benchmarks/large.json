@@ -1,0 +1,27 @@
+{
+  "claims": 10000,
+  "lines": 100000,
+  "payments": 20000,
+  "deductions": 10000,
+  "repeats": 3,
+  "state": {
+    "queries": 85,
+    "median_ms": 456.88,
+    "timings_ms": [
+      440.21,
+      470.66,
+      456.88
+    ],
+    "digest": "6a89ab0dd812a32f44e7aa0e9c9337fbe3643e8d9dfb12b27e066c758cc6570a"
+  },
+  "dashboard": {
+    "queries": 93,
+    "median_ms": 644.69,
+    "timings_ms": [
+      686.64,
+      644.69,
+      640.92
+    ],
+    "digest": "c5bc12c63dd33a095cc268efb1a9f7bae614954a224abd2381ff89afaaf26b14"
+  }
+}

@@ -18,8 +18,10 @@ secrets/
 wage-test-samples/
 screenshots-accountant-review/
 
-# Shared test-data snapshot (restored by "Restore data snapshot.cmd")
-!data-snapshot/accounts.sqlite3
+# Keep local snapshots and documents private.
+data-snapshot/
+*.bundle
+backups/
 .venv-ocr/
 test-results/
 playwright-report/

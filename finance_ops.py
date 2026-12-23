@@ -1,7 +1,7 @@
 """Accounts review batches group existing payables. Recording an actual transfer remains a separate action."""
 from decimal import Decimal
-from database import audit, balances, clean, fmt, insert, now, one, require, rows
-from accounts import finance, sign
+from database import audit, balances, claim_totals, clean, fmt, insert, now, one, require, rows
+from accounts import finance, sign, check_wage_payment
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS payment_batch(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -21,19 +21,33 @@ CREATE TABLE IF NOT EXISTS original_line(line INTEGER PRIMARY KEY REFERENCES lin
 """
 STEPS={"Draft":"Pending Verification","Pending Verification":"Verified","Verified":"Awaiting Approval","Awaiting Approval":"Approved","Approved":"Payment Processing"}
 
+def _batch_items(db, bid):
+    items = rows(db, """SELECT i.claim,i.opening_balance,c.title,c.kind,c.ulb,c.person,c.stage,p.name employee
+                        FROM batch_item i JOIN claim c ON c.id=i.claim JOIN person p ON p.id=c.person
+                        WHERE i.batch=? ORDER BY p.name,c.id""", (bid,))
+    totals = claim_totals(db, [dict(id=i["claim"], stage=i["stage"]) for i in items])
+    for item in items:
+        current = totals[item["claim"]][0]
+        item["remaining"] = current["payable"]
+        item["recovery"] = current["recoverable"]
+        item["changed"] = item["stage"] != "Approved" or Decimal(item["remaining"]) != Decimal(item["opening_balance"])
+    return items
+
+
 def batches(db,u):
     finance(u)
     result=rows(db,"SELECT b.*,p.name creator FROM payment_batch b JOIN person p ON p.id=b.author ORDER BY b.id DESC")
     for batch in result:
-        items=rows(db,"SELECT i.claim,i.opening_balance,c.title,c.kind,c.ulb,c.person,p.name employee FROM batch_item i JOIN claim c ON c.id=i.claim JOIN person p ON p.id=c.person WHERE i.batch=? ORDER BY p.name,c.id",(batch["id"],))
-        for item in items:
-            item["remaining"]=balances(db,item["claim"])["payable"]
+        items = _batch_items(db, batch["id"])
+        batch["stale"] = batch["status"] not in {"Payment Processing", "Rejected"} and any(i["changed"] for i in items)
+        batch["recovery"] = fmt(sum(Decimal(i["recovery"]) for i in items))
         opening=sum(Decimal(i["opening_balance"]) for i in items)
         remaining=sum(Decimal(i["remaining"]) for i in items)
         batch.update(items=items,opening=fmt(opening),remaining=fmt(remaining))
         batch["payment_status"]=batch["status"]
         if batch["status"]=="Payment Processing":
-            if remaining==0: batch["payment_status"]="Paid"
+            if Decimal(batch["recovery"]) > 0: batch["payment_status"]="Recovery due"
+            elif remaining==0: batch["payment_status"]="Paid"
             elif remaining<opening: batch["payment_status"]="Partially Paid"
     return result
 
@@ -45,6 +59,7 @@ def create_batch(db,u,p):
     bid=insert(db,"payment_batch",name=name,status="Draft",author=u["id"],created=now())
     for cid in items:
         c=one(db,"SELECT * FROM claim WHERE id=?",(cid,))
+        if c["kind"]=="Wages": check_wage_payment(db,cid)
         net=balances(db,cid)["balance"]
         require(c["stage"]=="Approved" and Decimal(net)>0,"A selected claim is no longer payable.")
         require(not db.execute("SELECT 1 FROM batch_item i JOIN payment_batch b ON b.id=i.batch WHERE i.claim=? AND b.status!='Rejected'",(cid,)).fetchone(),"A selected claim already belongs to a payment batch.")
@@ -61,6 +76,12 @@ def change_batch(db,u,bid,p):
     if current=="On Hold": allowed.update(("Draft","Rejected"))
     require(target in allowed,"Invalid payment batch transition.")
     if target=="Approved":sign(u)
+    if target not in {"On Hold", "Rejected"}:
+        items = _batch_items(db, bid)
+        require(items, "This batch has no claims.")
+        for item in items:
+            if item["kind"]=="Wages": check_wage_payment(db,item["claim"])
+            require(not item["changed"], f"FL-{item['claim']:05d} changed after batching. Reject this batch and regroup the remaining balances.")
     if target in {"Rejected","On Hold"}:require(note,"Give a reason.")
     db.execute("UPDATE payment_batch SET status=?,version=version+1 WHERE id=?",(target,bid))
     audit(db,u["id"],target,"batch",bid,note)

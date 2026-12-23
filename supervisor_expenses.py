@@ -48,6 +48,11 @@ def _inr(n):
         groups.insert(0, head)
     text = ",".join(groups + [tail]) if groups else tail
     return ("-" if n < 0 else "") + text + (f"{paise:.2f}"[1:] if paise else "")
+# Types a supervisor may write under one head while a bill was recorded under another.
+ALIKE = [TRAVEL - {"Petrol"}, {"Hotel / Lodge", "Room rent", "Room rent & bills", "Room accessories", "Room water bill", "Room electricity bill"},
+         {"Fooding", "Breakfast", "Lunch", "Dinner"}, {"Water bottle", "Water can", "Water can deposit", "Water can purchase", "Water can rent"},
+         {"Porter & labour", "Porter charges", "Loading charges", "Unloading charges"}, {"Parking & toll", "Parking charges", "Toll tax"},
+         {"Other", "Miscellaneous"}]
 STOP_WORDS = {"to", "from", "and", "the", "with", "me", "by", "for", "of", "via", "at", "in", "on", "back", "return", "station", "rly", "railway"}
 
 
@@ -125,6 +130,26 @@ def migrate(db):
 # with stable codes (PC-0001, FS-0001). Each one is mirrored to a person row (role PCS / FS) so the expense
 # claim register and its filters use the same list.
 
+def _same_person(db, role, name, table, pcs=None):
+    """The one team member with this name who is not linked to a saved PC / supervisor yet, if there is exactly one."""
+    found = [p for p in rows(db, f"SELECT id,ulb,pcs FROM person WHERE role=? AND name=? COLLATE NOCASE AND id NOT IN (SELECT person FROM {table} WHERE person IS NOT NULL)", (role, name))
+             if role == "PCS" or p["pcs"] in (None, pcs)]
+    return found[0] if len(found) == 1 else None
+
+
+def follow_person(db, person):
+    """After a team member's ULB or coordinator is changed elsewhere (fooding staff), keep the saved supervisor the same."""
+    s = db.execute("SELECT id FROM fs_supervisor WHERE person=?", (person,)).fetchone()
+    if not s:
+        return
+    p = one(db, "SELECT p.ulb,c.id boss,c.name,c.ulb boss_ulb FROM person p LEFT JOIN person c ON c.id=p.pcs WHERE p.id=?", (person,))
+    pc = db.execute("SELECT id FROM fs_pc WHERE person=?", (p["boss"],)).fetchone() if p["boss"] else None
+    if p["boss"] and not pc and not db.execute("SELECT 1 FROM fs_pc WHERE name=?", (p["name"],)).fetchone():
+        pc = dict(id=insert(db, "fs_pc", name=p["name"], ulb=p["boss_ulb"] or "", person=p["boss"], created=now(), modified=now()))
+        _sync_pc(db, pc["id"])
+    db.execute("UPDATE fs_supervisor SET ulb=?,pc=?,modified=? WHERE id=?", (p["ulb"] or "", pc["id"] if pc else None, now(), s["id"]))
+
+
 def _sync_pc(db, pid):
     pc = one(db, "SELECT * FROM fs_pc WHERE id=?", (pid,))
     if not pc["code"]:
@@ -132,6 +157,10 @@ def _sync_pc(db, pid):
     if pc["person"] and db.execute("SELECT 1 FROM person WHERE id=?", (pc["person"],)).fetchone():
         db.execute("UPDATE person SET name=?,ulb=? WHERE id=?", (pc["name"], pc["ulb"] or "", pc["person"]))
         return pc["person"]
+    same = _same_person(db, "PCS", pc["name"], "fs_pc")
+    if same:  # already added on the Team page or a fooding list: use that person, never a second one
+        db.execute("UPDATE fs_pc SET person=?,ulb=CASE WHEN ulb='' THEN ? ELSE ulb END WHERE id=?", (same["id"], same["ulb"] or "", pid))
+        return same["id"]
     person = insert(db, "person", name=pc["name"], role="PCS", pcs=None, ulb=pc["ulb"] or "")
     db.execute("UPDATE fs_pc SET person=? WHERE id=?", (person, pid))
     return person
@@ -141,8 +170,13 @@ def _sync_sup(db, sid):
     s = one(db, "SELECT * FROM fs_supervisor WHERE id=?", (sid,))
     pc_person = _sync_pc(db, s["pc"]) if s["pc"] else None
     if s["person"] and db.execute("SELECT 1 FROM person WHERE id=?", (s["person"],)).fetchone():
-        db.execute("UPDATE person SET name=?,ulb=?,pcs=? WHERE id=?", (s["name"], s["ulb"] or "", pc_person, s["person"]))
+        # A supervisor saved without a PC here keeps the coordinator chosen elsewhere.
+        db.execute("UPDATE person SET name=?,ulb=?,pcs=coalesce(?,pcs) WHERE id=?", (s["name"], s["ulb"] or "", pc_person, s["person"]))
         return s["person"]
+    same = _same_person(db, "FS", s["name"], "fs_supervisor", pc_person)
+    if same:
+        db.execute("UPDATE fs_supervisor SET person=?,ulb=CASE WHEN ulb='' THEN ? ELSE ulb END WHERE id=?", (same["id"], same["ulb"] or "", sid))
+        return _sync_sup(db, sid)
     person = insert(db, "person", name=s["name"], role="FS", pcs=pc_person, ulb=s["ulb"] or "")
     db.execute("UPDATE fs_supervisor SET person=? WHERE id=?", (person, sid))
     return person
@@ -821,7 +855,7 @@ def checks(db, s):
             provisional = provisional or bool(r.get("provisional"))
             issues = [_plain(i) for i in r["issues"] if not i.startswith("Supporting bill") and not i.startswith("No confirmed")]
             if r["rule"] and not r.get("policy"):
-                issues.append(f"No {category.lower()} rule set up yet in Rate master, so this was not checked.")
+                issues.append(f"No {category.lower()} rule set up yet in Expense limits, so this was not checked.")
             if code == "petrol_per_km" and d.get("km") and d.get("tracko_km") and Decimal(d["km"]) != Decimal(d["tracko_km"]):
                 gap = Decimal(d["km"]) - Decimal(d["tracko_km"])
                 issues.append(f"Supervisor wrote {d['km']} km, Tracko shows {d['tracko_km']} km (difference {fmt(gap)} km)."
@@ -829,7 +863,7 @@ def checks(db, s):
             elif code == "petrol_per_km" and d.get("pay_km"):
                 issues.append(f"Paid on {d['pay_km']} km as instructed: {d.get('km_note', '')}.")
             if code == "petrol_per_km" and not pay_km:
-                issues = ["Km not entered, so petrol can't be checked against the per-km rate. Press “Correct this sheet” and type the km in the Km box under the Petrol amount."]
+                issues = ["Km not entered, so petrol can't be checked against the per-km rate. Type the km in the Km box under the Petrol amount."]
             if code == "auto_band_chart" and "qr" not in mode:
                 issues.append(_plain("QR payment is preferred for auto charges."))
             if code == "room_accessory" and r.get("policy"):
@@ -1407,9 +1441,9 @@ def compare_items(recorded, uploaded, period):
         left = []
         for u_ in up:
             found = [r for r in rec if pred_rec(u_, r)] if pred_up(u_) else []
-            if kind == "Amount differs":
-                # Two different trips on one day must not be paired just because the category matches.
-                found = [r for r in found if not (_route(u_.get("description")) and _route(r.get("description")))
+            if kind == "Amount differs" and u_["category"] in TRAVEL:
+                # Two different trips on one day must not be paired just because the category matches. The same amount is enough.
+                found = [r for r in found if Decimal(u_["amount"]) == Decimal(r["amount"]) or not (_route(u_.get("description")) and _route(r.get("description")))
                          or _route(u_.get("description")) & _route(r.get("description"))]
             hit = max(found, key=lambda r: score(u_, r)) if found else None
             if hit:
@@ -1420,7 +1454,22 @@ def compare_items(recorded, uploaded, period):
         up = left
 
     inside = lambda u_: period[0] <= u_["date"] <= period[1]
+    # A line the supervisor corrected on their own sheet link is that recorded line, whatever they changed on it.
+    linked = {f"{r['line']}:{r['category']}": r for r in rec if r.get("line")}
+    left = []
+    for u_ in up:
+        r = linked.pop(u_.get("ref") or "", None) if inside(u_) else None
+        if not r:
+            left.append(u_)
+            continue
+        rec.remove(r)
+        same = (u_["date"], u_["category"], Decimal(u_["amount"])) == (r["date"], r["category"], Decimal(r["amount"]))
+        rows_.append(dict(kind="Match" if same else "Amount differs", date=u_["date"], category=u_["category"], recorded=r, uploaded=u_))
+    up = left
     take(inside, lambda u_, r: (u_["date"], u_["category"]) == (r["date"], r["category"]) and Decimal(u_["amount"]) == Decimal(r["amount"]), "Match")
+    # The paper sheet has fewer columns than our types: "Travelling" there can be "Train fare" here. Same day, same amount, same kind.
+    take(inside, lambda u_, r: u_["date"] == r["date"] and u_["category"] != r["category"] and Decimal(u_["amount"]) == Decimal(r["amount"])
+         and any(u_["category"] in kind and r["category"] in kind for kind in ALIKE), "Amount differs")
     take(inside, lambda u_, r: (u_["date"], u_["category"]) == (r["date"], r["category"]), "Amount differs")
     for u_ in up:
         rows_.append(dict(kind="Only in upload" if inside(u_) else "Outside period", date=u_["date"], category=u_["category"], recorded=None, uploaded=u_))
@@ -1447,11 +1496,19 @@ def _final_item(x):
     src = x["recorded"] if c in ("keep", "recorded") or (c == "include" and x["recorded"]) or (c == "custom" and x["recorded"]) else x["uploaded"]
     value = d["amount"] if c == "custom" else (x["uploaded"]["amount"] if c == "uploaded" else src["amount"])
     origin = f"L{x['recorded']['line']}" if x["recorded"] else f"U{x['uploaded'].get('entry', x['uploaded']['row'])}"
+    # The date and type come from the side whose amount was chosen. They differ only when the supervisor changed them.
+    side = x["recorded"] if x["recorded"] and c in ("keep", "recorded", "include") else x["uploaded"]
     note = " · ".join(n for n in [src.get("note") or "", d.get("note") or ""] if n)
-    return dict(origin=origin, date=x["date"], category=x["category"], amount=value,
+    return dict(origin=origin, date=side["date"], category=side["category"], amount=value,
                 description=(x["recorded"] or {}).get("description") or (x["uploaded"] or {}).get("description") or "",
                 payment_mode=(x["recorded"] or {}).get("payment_mode") or (x["uploaded"] or {}).get("payment_mode") or "", note=note,
-                details=(x["recorded"] or {}).get("details") or {})
+                details=(x["recorded"] or x["uploaded"]).get("details") or {})
+
+
+def group_of(item, groups):
+    """The saved line this item went to. One recorded line whose expenses now have two dates becomes two lines."""
+    own = groups.get(item["origin"])
+    return item["origin"] if not own or own["date"] == item["date"] else f"D{item['date']}{item['origin']}"
 
 
 def _sum_by_category(items):
@@ -1461,14 +1518,23 @@ def _sum_by_category(items):
     return {k: fmt(v) for k, v in t.items()}, fmt(sum(t.values(), Decimal(0)))
 
 
-def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
+def untouched(rows_):
+    """No accountant decision yet: only the choices the comparison filled in by itself."""
+    return all(not r["decision"] or (r["decision"] == {"choice": "keep"} and r["kind"] == "Match")
+               or (r["decision"] == {"choice": "exclude"} and (r["kind"] == "Outside period" or (r["recorded"] or {}).get("protected")))
+               for r in rows_)
+
+
+def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw, items=None, replace=False):
+    """items: rows already read (a sheet filled on the supervisor's phone). replace: a supervisor may send the sheet
+    again until Accounts decide something on it."""
     supervisor = submission_owner(db, u, supervisor)
     import hashlib
     from database import DATA
     sup = _supervisor(db, int(supervisor))
     period = _period(dict(period_start=period_start, period_end=period_end))
     require(raw, "The file is empty.")
-    items = parse_sheet(raw)
+    items = parse_sheet(raw) if items is None else items
     digest = hashlib.sha256(raw).hexdigest()
     (DATA / "files").mkdir(parents=True, exist_ok=True)
     path = DATA / "files" / digest
@@ -1477,8 +1543,12 @@ def upload_sheet(db, u, supervisor, period_start, period_end, file_name, raw):
     found = _find_sheet(db, sup["id"], *period)
     if u["role"] == "FS":
         require(all(period[0] <= x["date"] <= period[1] for x in items), "Check the sheet dates against the selected period.")
-        require(not db.execute("SELECT 1 FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
-                               (supervisor, *period)).fetchone(), "Already submitted. Contact Accounts for a correction.")
+        earlier = rows(db, "SELECT id,status,rows FROM fs_upload WHERE supervisor=? AND period_start=? AND period_end=? AND status IN ('Open','Settled')",
+                       (supervisor, *period))
+        require(not earlier or (replace and all(e["status"] == "Open" and untouched(json.loads(e["rows"])) for e in earlier)),
+                "Already submitted. Contact Accounts for a correction.")
+        for e in earlier:
+            db.execute("UPDATE fs_upload SET status='Replaced' WHERE id=?", (e["id"],))
     sheet_id = found["id"] if found else None
     if sheet_id:
         unlocked(_sheet_row(db, sheet_id))
@@ -1521,6 +1591,12 @@ def upload_detail(db, u, uid):
         external = lambda items: {(r["line"], r["category"]): r for r in items if r.get("source")}
         current = _period_records(db, x["supervisor"], (x["period_start"], x["period_end"]), x["sheet"])
         x["stale"] = external(rec) != external(current)
+    photos = sorted({p for r in x["items"] for p in r.get("photos") or []})
+    x["photos"] = {r["id"]: r for r in rows(db, "SELECT id,name,status,sheet FROM fs_bill WHERE id IN (%s)" % ",".join("?" * len(photos)), photos)}
+    sent = db.execute("SELECT id,note FROM fs_form WHERE upload=?", (uid,)).fetchone()
+    x["from_link"], x["returned_note"] = bool(sent), sent["note"] if sent else ""
+    paper = sent and db.execute("SELECT id FROM fs_bill WHERE supervisor=? AND json_extract(guess,'$.sheet_form')=?", (x["supervisor"], sent["id"])).fetchone()
+    x["photo_bill"] = paper["id"] if paper else None
     x["categories"] = CATEGORIES
     x["ulb"] = (_sheet_row(db,x["sheet"]) if x["sheet"] else _supervisor(db,x["supervisor"]))["ulb"]
     registered = {}
@@ -1603,6 +1679,7 @@ def settle(db, u, uid, p):
     require(final, "The final sheet would have no expenses. Include at least one row.")
     groups = {}
     for f in final:
+        f["origin"] = group_of(f, groups)
         g = groups.setdefault(f["origin"], dict(date=f["date"], description=f["description"], payment_mode=f["payment_mode"], note=f["note"], amounts={}, details=f["details"],
                                                 id=int(f["origin"][1:]) if f["origin"].startswith("L") else None))
         g["amounts"][f["category"]] = fmt(Decimal(g["amounts"].get(f["category"], "0")) + Decimal(f["amount"]))
@@ -1651,6 +1728,7 @@ def settle(db, u, uid, p):
         sheet_id = add_bill(db, u, dict(supervisor=x["supervisor"], period_start=x["period_start"], period_end=x["period_end"],
                                          bill=f"Upload #{uid}", overlap="separate", lines=lines))["id"]
     s = _sheet_row(db, sheet_id)
+    _file_photos(db, u, x, groups, sheet_id)
     summary = dict(upload=uid, file=x["file_name"], counts=x["counts"],
                    settled=[dict(kind=r["kind"], date=r["date"], category=r["category"], recorded=(r["recorded"] or {}).get("amount"),
                                  uploaded=(r["uploaded"] or {}).get("amount"), decision=r["decision"]) for r in x["rows"] if r["kind"] != "Match"],
@@ -1660,6 +1738,25 @@ def settle(db, u, uid, p):
                (json.dumps(dict(lines=lines, totals=x["final_totals"], total=x["final_total"])), u["id"], now(), sheet_id, uid))
     db.execute("UPDATE fs_upload SET status='Replaced' WHERE sheet=? AND status='Open' AND id<?", (sheet_id, uid))
     return dict(sheet=sheet_id, total=x["final_total"])
+
+
+def _file_photos(db, u, x, groups, sheet_id):
+    """Bill photos sent with the supervisor's sheet go onto the saved lines; photos of left-out rows are marked so."""
+    known = {g["id"] for g in groups.values() if g["id"]}
+    new = [r[0] for r in db.execute("SELECT id FROM fs_expense_line WHERE sheet=? ORDER BY id", (sheet_id,)) if r[0] not in known]
+    line_of = {origin: g["id"] for origin, g in groups.items() if g["id"]}
+    # New lines were saved in date order, the same order as the groups without a line of their own.
+    line_of.update(zip([o for o, g in sorted(groups.items(), key=lambda p: p[1]["date"]) if not g["id"]], new))
+    for r in x["rows"]:
+        final = _final_item(r)
+        for bid in (r["uploaded"] or {}).get("photos") or []:
+            if final:
+                final["origin"] = group_of(final, groups)
+                db.execute("UPDATE fs_bill SET status='Added',sheet=?,line=?,note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
+                           (sheet_id, line_of[final["origin"]], "Sent with the supervisor's expense sheet", u["id"], now(), bid))
+            else:
+                db.execute("UPDATE fs_bill SET status='Not added',note=?,done_by=?,done_at=? WHERE id=? AND status='With sheet'",
+                           ("Left out when the supervisor's sheet was compared", u["id"], now(), bid))
 
 
 def upload_file(db, u, uid):

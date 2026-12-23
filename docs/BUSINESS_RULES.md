@@ -44,6 +44,21 @@
 | Fooding claim inside Expenses is separate; SOP lists ₹210, ₹310 or ₹350 as approved rates. | Work SOP | Apply approved effective rate per worker/location and prevent bottle double claim. | **Conflict:** workbook examples also show other daily totals/rates. Do not hard-code a global rate; use dated authorized rate and show its source. |
 | The workbook has inconsistent formulas. Rows 6 onward calculate lunch/dinner with `G` rather than each meal’s own day column `J`/`M`; the payable formula in rows 6 onward subtracts lunch rather than adding it, unlike row 5. | Fooding Format 4.11.26.xlsx | Recalculate from the input day/rate cells, flag formula/cached-value differences, and do not treat template formulas as policy. | Import must warn for differences; confirm/replace workbook formulas after Accounts validates the intended treatment. |
 
+### Weekly fooding list (process sheet of 12 Dec 2026, added 23 Dec 2026)
+
+| Query on the sheet | Where it is | State |
+|---|---|---|
+| 1. Define the fooding staff out of all field staff. | `fooding_staff`; Fooding staff tab. | Implemented and tested. |
+| 2, 3. Weekly fooding advance data, linked to the specific person. | One `fooding_roster` row per person and week; Excel upload `fooding_weeks.import_list` with preview. | Implemented and tested. |
+| 4. Accounts and coordinator data in separate columns. | `coord_decision`, `coord_note`, `coord_by`; Weekly list tab and printed list. | Implemented and tested. |
+| 5, 7. Notice to Accounts when the coordinator approves, holds or later releases someone. | `fooding_weeks.notices`; the bell. | Implemented and tested. |
+| 6. Last week's leave is deducted in the current week. | `fooding_leave`, `apply_leave`; carried on when larger than a week, never taken twice, never from salary. | Implemented and tested. |
+| 7. Hold per person by Accounts or by the coordinator. | `held_by`; the others go on to approval and payment. | Implemented and tested. |
+| 8. Link attendance with the fooding staff. | Leave register days are left out of new lists and ticked for review on paid weeks. Attendance is not fetched from another system. | Implemented for entered leave. |
+| 9. Cancel (not to pay) and undo. | Status Cancelled, back to Draft. | Implemented and tested. |
+
+Rates come from the fooding staff list. The format uses ₹210, ₹250 and ₹290 a day; the SOP names ₹210, ₹310 and ₹350. The upload warns when a row's rates do not add up to the daily amount written in Details.
+
 ## Advances, approval and payment
 
 | Rule | Source | Required behavior | Current state |

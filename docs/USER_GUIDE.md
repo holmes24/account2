@@ -36,7 +36,17 @@ Navigation is grouped as **Overview**, **Operations**, **Finance**, **Reports** 
 
 ## 6. Fooding
 
-Create a Monday–Sunday roster, or open last week's and select **Prepare next week**. Review the changed days and the rate (from a confirmed weekly meal-rate policy, where one exists), tick *eligibility reviewed*, add a note, then submit. The coordinator confirms, then the Signatory approves.
+From the process sheet of 12 Dec 2026. Fooding is paid as an advance for a Monday to Sunday week.
+
+1. **Fooding → Fooding staff.** Only people on this list get fooding. Enter each person's breakfast, lunch and dinner rate, coordinator, unit, ULB and bank account once. Untick **Gets fooding** when someone stops.
+2. **Fooding → Weekly list.** Choose the week and press **Add … staff to this week**, or press **Upload fooding list (Excel)** and use the office Fooding Format. The upload shows every row first; nothing is saved until you press Save. Amounts are worked out again from days and rates, because some formulas in the format are wrong. Click a name to change days, rates or a deduction.
+3. Tick the staff and press **Send to coordinator**. The coordinator approves, holds or asks for a change, person by person, and Accounts gets a notice. If the coordinator does not sign in, Accounts can enter the answer for them, with a note of what was said. Accounts and coordinator decisions are in separate columns.
+4. Someone on hold does not stop the others. When the coordinator releases the hold, Accounts gets a notice and that person goes for approval and payment separately. **Cancel (not to pay)** takes a person off the week; **Undo cancel** brings them back.
+5. The Signatory presses **Approve for payment**. **Download list for signing** gives the hard copy with places for the coordinators and the Authorised Signature.
+6. **Bank payment sheet** lists approved staff with their bank details and one merged narration. After paying, press **Record payment** and enter the UTR. FieldLedger does not send money.
+7. **Leave.** Open the person in the week that was paid and tick the meals not taken. The amount comes off that person's next list by itself. If it is more than one week's fooding, the rest comes off the week after. Leave entered in advance under **Sheets being checked → Holidays and leave** is left out when the list is prepared. Wages and salary are never touched.
+
+**All weeks, one by one** keeps the older one-person view. **Meal claims** are single meals claimed inside expenses, a separate benefit.
 
 ## 7. Advances
 
@@ -49,3 +59,35 @@ Create a Monday–Sunday roster, or open last week's and select **Prepare next w
 ## 9. Reports and audit
 
 **Reports → Report centre** has 15 reports with ULB, employee, coordinator, date and status filters, exported as Excel or PDF. **Administration → Audit log** lists every important action. The **Auditor** role can read registers, reports and the audit log and can record allocations, attach evidence and review individual expense lines under **Expenses → Expense audit**. The Signatory decides proposed deductions.
+
+## Supervisor links (sheets, bills and QRs from the phone)
+
+1. **Expenses → Supervisor links → Make link**, then **Copy link** and send it to that supervisor only. No login is needed: the link is the key. **Make new link** stops the old one at once.
+2. On the phone (English or Hindi) the supervisor can fill an **Expense sheet** or **Wage sheet**, send **bill photos**, a **payment QR**, or a photo/Excel of a **paper sheet**. Typing is saved as they go. They see whether each sheet is with Accounts, approved or paid.
+3. An expense sheet arrives under **Expenses → Uploaded supervisor sheets**. Compare and decide as usual; its bill photos go onto the saved lines. A wage sheet arrives under **Wages → Wage sheets from supervisors**: press **Start wage sheet**. QRs arrive in **QR payments**.
+
+### End of the expense cycle: matching the supervisor's sheet
+
+Use whichever suits the supervisor. Both end in the same comparison, and only that comparison changes the expense sheet.
+
+**A. By link (typed on the phone).** In **Supervisor links** choose **Last expense cycle** and press **Copy expense sheet** (or **Ask for sheet**, which opens WhatsApp with the message ready). The sheet opens already filled with every expense FieldLedger has for those dates from bills, QRs and typed entries. The supervisor corrects an amount, adds what is missing, removes what is wrong, and sends it. Bills that arrive while they are filling it are added by themselves.
+
+**B. Handwritten sheet (photo).** The supervisor sends the photo through **Paper sheet** on their link, or Accounts choose it under **Upload supervisor sheet** or **Upload bill photos**. FieldLedger reads it on this computer in about a minute. Then press **Check this sheet** in **Bill photos from supervisors**:
+1. The photo is on the left and the lines read from it on the right. Click a line to see where it is on the photo.
+2. Yellow lines need a closer look. **Check with the total row** compares each type with the total the supervisor wrote; “differs” means an amount is wrong or missing.
+3. Correct, add or remove lines. Mark **Company QR** where the sheet says it was paid by QR. Then press **Compare with our expenses**.
+
+Handwriting is never read perfectly. Neat sheets need few corrections; crowded ones need more. Ask for a flat, bright photo of the whole page. Both printed sheets are understood: dates down the page (older) and types down the page (Expenses Format).
+
+**Then, for A and B:** decide each difference (use ours, use the supervisor's, type an amount, add or leave out) and press **Save final sheet**. The expense lines are updated and the sheet can go for approval.
+
+4. **Send back to supervisor** returns a sheet with your reason. The supervisor can change a sheet only until Accounts start on it.
+5. The links open only on this computer until **Start supervisor links.cmd** is run. That window gives phones outside an address for the supervisor pages only; Accounts pages stay private. This computer must stay on.
+
+## Showing a demo
+
+Double-click **Start demo.cmd**. It opens a separate copy at `http://localhost:8785` with made-up names, a yellow **Demo data** label on every page, and a login for each role (signatory, accounts, pc). The password is in `outputs\Demo files\Demo logins.txt`. Your real data is never opened, and the demo never connects to Scanify.
+
+- Anything you change in the demo stays there until you double-click **Reset demo.cmd**. It makes the demo data again, with dates around today. Close the demo window first.
+- `outputs\Demo files` also has a sample fooding list and a sample Scanify export to upload while you show the steps.
+- To show two people at once, sign in as Accounts in one browser and as Signatory in another (or in a private window).

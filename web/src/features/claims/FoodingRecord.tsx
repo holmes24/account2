@@ -15,7 +15,7 @@ interface Roster {
   worker_name: string; coordinator_name?: string; reviewer_name?: string; source: number | null; source_name?: string; note: string; created: string;
   payload: { days?: { date: string; breakfast?: boolean; lunch?: boolean; dinner?: boolean; note?: string }[]; rate_source?: string; review_required?: boolean; [k: string]: unknown };
 }
-const STATUS: Record<string, Status> = { Draft: 'Draft', 'Pending coordinator review': 'Submitted', 'Coordinator confirmed': 'Verified', Approved: 'Approved', 'On hold': 'Held', Rejected: 'Rejected' };
+const STATUS: Record<string, Status> = { Draft: 'Draft', 'Pending coordinator review': 'Submitted', 'Coordinator confirmed': 'Verified', Approved: 'Approved', 'On hold': 'Held', Rejected: 'Rejected', Paid: 'Paid', Cancelled: 'Closed' };
 type Act = { action: 'Submit' | 'Confirm' | 'Approve' | 'Hold' | 'Resume' | 'Reject'; label: string; required: boolean; tone?: 'danger' };
 
 export default function FoodingRecord() {

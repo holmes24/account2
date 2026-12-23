@@ -23,6 +23,7 @@ ALIASES = {
     "l": {"l", "liquid", "liquidcount", "lcount"},
     "d": {"d", "dump", "dumpcount", "dcount"},
     "m": {"m", "misc", "miscellaneous", "miscellaneouscount", "mcount", "other"},
+    "total": {"totalplates", "plates", "platecount"},
     "book": {"book", "booknumber", "bookno", "bookreference", "reference"},
 }
 
@@ -86,7 +87,14 @@ def read_field_sheet(raw, extension):
                 except (ValueError, InvalidOperation):
                     warnings.append(f"{sheet_name}, row {row_number}: invalid {key.upper()} count; check the original.")
                     invalid = True
-            if not raw_day and not has_count:
+            # A sheet that gives only the plates of the day: the types stay blank, never zero.
+            whole = get("total") if not has_count else ""
+            if whole:
+                if not whole.isdigit():
+                    warnings.append(f"{sheet_name}, row {row_number}: invalid total plates; check the original.")
+                    continue
+                counts = dict(dict.fromkeys(counts, ""), total=whole)
+            if not raw_day and not has_count and not whole:
                 continue
             date_value = parse_date(row[header["date"]] if header["date"] < len(row) else None)
             if not date_value or not identity:
@@ -108,7 +116,10 @@ def read_field_sheet(raw, extension):
     require(records, "No dated worker count rows were found in this sheet.")
     result = []
     for index, record in enumerate(records.values(), 1):
-        totals = {k: fmt(sum((Decimal(day[k]) for day in record["daily"]), Decimal(0))) for k in ("h", "s", "l", "d", "m")}
+        unsplit = [d for d in record["daily"] if "total" in d]
+        totals = {k: None if unsplit else fmt(sum((Decimal(day[k]) for day in record["daily"]), Decimal(0))) for k in ("h", "s", "l", "d", "m")}
+        if unsplit:
+            record["total_plates"] = fmt(sum((Decimal(d["total"]) if "total" in d else sum(Decimal(d[k]) for k in "hsldm") for d in record["daily"]), Decimal(0)))
         record.update(counts=totals, reference=", ".join(record["references"]), key=str(index))
         result.append(record)
     return {"records": result, "warnings": warnings}

@@ -1,9 +1,12 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {ArrowDownUp,Search,RefreshCw} from 'lucide-react';
-import {api,money} from './lib';
+import {api,money,indiaDay} from './lib';
 
-export const ddmmyyyy=(d?:string|null)=>{if(!d)return '—';const s=String(d).slice(0,10);const m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:s};
-export const stamp=(d?:string|null)=>d?ddmmyyyy(d)+(String(d).length>10?' '+String(d).slice(11,16):''):'—';
+export const ddmmyyyy=(d?:string|null)=>{if(!d)return '—';const s=indiaDay(d);const m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:s};
+/** A stored time shown in Indian time. Times are saved in UTC (they end in Z or +00:00); a date alone stays as it is. */
+export const stamp=(d?:string|null)=>{if(!d)return '—';const s=String(d);if(s.length<=10)return ddmmyyyy(s);
+ const t=/(Z|[+-]\d\d:?\d\d)$/.test(s)?new Date(s):null;if(!t||isNaN(t.getTime()))return ddmmyyyy(s)+' '+s.slice(11,16);
+ return ddmmyyyy(s)+' '+new Date(t.getTime()+330*60000).toISOString().slice(11,16)};
 export const inr=(v:any)=>v===null||v===undefined||v===''?'—':money(v);
 /** An amount that may be minus: shown in red with the sign, with an optional short note under it. */
 export const Signed=({v,note}:any)=>Number(v)<0?<b className="nowrap" style={{color:'#b42318'}}>− {inr(String(v).replace('-',''))}{note&&<small style={{fontWeight:400}}>{note}</small>}</b>:<>{inr(v)}</>;
@@ -19,6 +22,7 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
  const [data,setData]=useState<T|null>(null),[error,setError]=useState('');
  const request=React.useRef(0);
  const current=React.useRef(path);
+ const loaded=React.useRef<string|null>(null);
  const load=async()=>{
   const url=current.current;
   if(!url)return;
@@ -26,19 +30,20 @@ export function useLoad<T=any>(path:string|null,deps:any[]=[]):[T|null,string,()
   setError('');
   try{
    const value=await api(url);
-   if(request.current===id)setData(value);
+   if(request.current===id){loaded.current=url;setData(value)}
   }catch(e:any){if(request.current===id)setError(e.message)}
  };
  useEffect(()=>{
+  if(!path||loaded.current!==path)setData(null);
   current.current=path;
   void load();
   return ()=>{current.current=null;request.current++};
  },[path,...deps]);
- return [data,error,load];
+ return [path&&loaded.current===path?data:null,error,load];
 }
 
 export type Col={key:string,label:string,render?:(row:any)=>any,num?:boolean,money?:boolean,date?:boolean,cls?:(row:any)=>string};
-export function DataTable({rows,cols,empty='No records',onRow,search=true,initialSort,pageSize=200,toolbar}:{rows:any[],cols:Col[],empty?:string,onRow?:(r:any)=>void,search?:boolean,initialSort?:string,pageSize?:number,toolbar?:any}){
+export function DataTable({rows,cols,empty='No records',onRow,search=true,initialSort,pageSize=200,toolbar}:{rows:any[],cols:Col[],empty?:any,onRow?:(r:any)=>void,search?:boolean,initialSort?:string,pageSize?:number,toolbar?:any}){
  const [q,Q]=useState(''),[sort,S]=useState<string>(initialSort||''),[dir,D]=useState(1),[limit,L]=useState(pageSize);
  const shown=useMemo(()=>{let out=rows||[];if(q){const t=q.toLowerCase();out=out.filter(r=>cols.some(c=>String(r[c.key]??'').toLowerCase().includes(t)))}
   if(sort){const c=cols.find(x=>x.key===sort);out=[...out].sort((a,b)=>{const k=c?.sortBy||sort;let x=a[k],y=b[k];if(c?.num||c?.money){x=Number(x??-Infinity);y=Number(y??-Infinity)}else{x=String(x??'');y=String(y??'')}return (x<y?-1:x>y?1:0)*dir})}return out},[rows,q,sort,dir]);
