@@ -87,6 +87,12 @@ test('editing a company-paid photo keeps QR on its original category only', asyn
   await dialog.getByLabel('Medical amount, line 1').fill('30');
   await dialog.getByLabel('Medical company QR, line 1').fill('10');
   await expect(dialog.getByLabel('Xerox company QR, line 1')).toHaveValue('40');
+  await dialog.getByRole('button',{name:'Full sheet',exact:true}).click();
+  const foot=dialog.locator('.matrix-scroll tfoot');
+  await expect(foot).toContainText(/Total submitted\D*110/);
+  await expect(foot).toContainText(/Paid by company QR\D*50/);
+  await expect(foot).toContainText(/To pay supervisor\D*60/);
+  await expect(foot).not.toContainText('Less deductions');
   const saved=page.waitForResponse(r=>r.url().endsWith(url+'/'+id)&&r.request().method()==='POST');
   await dialog.getByRole('button',{name:'Save expense lines'}).click();
   expect((await saved).ok()).toBe(true);

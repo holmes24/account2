@@ -42,6 +42,8 @@ function categoryPayments(line:any){
 
 const validMoney=(v:any)=>DEC.test(String(v))?String(v):'0';
 const qrTotal=(l:any)=>sum(Object.values(l.details?.category_qr||{}).map(validMoney));
+// The whole line can be marked as paid by the company, or only some of its amounts.
+const companyPart=(l:any)=>/company/i.test(l.payment_mode||'')?sum([lineTotal(l),'-'+cutTotal(l)]):qrTotal(l);
 const balance=(amount:any,cut:any,qr:any)=>sum([validMoney(amount),'-'+validMoney(cut),'-'+validMoney(qr)]);
 
 function paymentIssue(l:any,c:string){
@@ -234,6 +236,9 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
    </div>)}
   </td>;
  };
+ const toPay=(set:any[])=>balance(sum(set.map(lineTotal)),sum(set.map(cutTotal)),sum(set.map(companyPart)));
+ const lessens=lines.some((l:any)=>Number(cutTotal(l))>0||Number(companyPart(l))>0);
+ const footer=(label:string,of:(set:any[])=>string,minus=false)=><tr><th>{label}</th>{[...days.map(day=>[day.key,day.items.map((x:any)=>x.l)]),['all',lines]].map(([k,set]:any)=><td key={k}>{minus?(Number(of(set))>0?'− '+inr(of(set)):'—'):inr(of(set))}</td>)}</tr>;
  return <div className="expense-matrix" ref={matrix}>
   <div className="row gap wrap matrix-tools">
    {!compact&&<strong>Expense lines</strong>}
@@ -243,7 +248,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
    <label><input type="checkbox" checked={filled} onChange={e=>filter(e.target.checked)}/> Filled only</label></>}
    {!readonly&&<>{!compact&&<label><input type="checkbox" checked={legacy} onChange={e=>showLegacy(e.target.checked)}/> Additional heads</label>}
     <button type="button" className="soft small" onClick={add}><Plus size={14}/>{compact?'Add line':'Add day'}</button></>}
-   {(!compact||lines.length>1)&&<b>Sheet total {inr(sum(lines.map(lineTotal)))}</b>}
+   {(!compact||lines.length>1)&&<b>Sheet total {inr(sum(lines.map(lineTotal)))}{lessens&&<> · To pay supervisor {invalidLines(lines)?'—':inr(toPay(lines))}</>}</b>}
   </div>
   {compact?<div className="bill-entry">
    {lines.length>1&&<div className="bill-line-tabs" role="group" aria-label="Choose a date">
@@ -324,13 +329,17 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
     {!readonly&&<tr><th>Narration</th>{days.map(day=><td key={day.key}>{each(day,(l:any,i:number)=><input aria-label={'Narration, line '+(i+1)} value={l.details?.narration||''} onChange={e=>upd(i,{details:{...l.details,narration:e.target.value}})}/>)}</td>)}<td/></tr>}
     <tr><th>Deductions</th>{days.map(day=><td key={day.key}>{day.items.filter(({l}:any)=>cutTotal(l)>0).map(({l,i}:any)=><div className="day-entry" key={key(l)}>{day.items.length>1&&<small>{nameOf(l,i)}</small>}<b className="fs-red">− {inr(cutTotal(l))}</b>{!readonly&&<input placeholder="Reason" value={l.details.cut_reason||''} onChange={e=>upd(i,{details:{...l.details,cut_reason:e.target.value}})}/>}</div>)}</td>)}<td>{inr(sum(lines.map(cutTotal)))}</td></tr>
     </tbody>
-    <tfoot><tr><th>Total submitted</th>{days.map(day=><td key={day.key}>{inr(sum(day.items.map((x:any)=>lineTotal(x.l))))}</td>)}<td>{inr(sum(lines.map(lineTotal)))}</td></tr></tfoot>
+    <tfoot><tr><th>Total submitted</th>{days.map(day=><td key={day.key}>{inr(sum(day.items.map((x:any)=>lineTotal(x.l))))}</td>)}<td>{inr(sum(lines.map(lineTotal)))}</td></tr>
+     {lessens&&!invalidLines(lines)&&<>
+      {lines.some((l:any)=>Number(cutTotal(l))>0)&&footer('Less deductions',set=>sum(set.map(cutTotal)),true)}
+      {lines.some((l:any)=>Number(companyPart(l))>0)&&footer('Paid by company QR',set=>sum(set.map(companyPart)),true)}
+      {footer('To pay supervisor',toPay)}</>}</tfoot>
    </table>
   </div>}
   {!readonly&&<>
   {paymentError(lines)&&<p role="alert" className="error">{paymentError(lines)}</p>}
   {invalidAmounts(lines)&&<p role="alert" className="error">Enter amounts using digits and a decimal point, for example 35.50. Totals exclude entries marked invalid.</p>}
-  <p className="muted small">Choose <b>Company QR</b> for full payment or enter the exact QR amount for a split. <b>Less</b> deducts from the claim. Select a suggested deduction to apply it.{!compact&&<> Expenses of the same date share one column. For a second bill of the same kind on one day, use <b>Quick entry</b>, then <b>Add line</b>.</>}</p>
+  <p className="muted small">Choose <b>Company QR</b> for full payment or enter the exact QR amount for a split. <b>Less</b> deducts from the claim. The sheet total stays the full bill amount; <b>To pay supervisor</b> is what is left, before advances. Select a suggested deduction to apply it.{!compact&&<> Expenses of the same date share one column. For a second bill of the same kind on one day, use <b>Quick entry</b>, then <b>Add line</b>.</>}</p>
   </>}
  </div>;
 }
