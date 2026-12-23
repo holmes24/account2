@@ -1709,8 +1709,16 @@ def upload_file(db, u, uid):
     return DATA / "files" / x["digest"], x["file_name"]
 
 
+def by_day(lines):
+    """The lines of each date together, in date order."""
+    days = {}
+    for x in lines:
+        days.setdefault(x["date"], []).append(x)
+    return list(days.items())
+
+
 def print_html(db, u, sheet_id):
-    """The sheet as a printable page laid out like the paper form: header, one row per bill line with the red cuts,
+    """The sheet as a printable page laid out like the paper form: header, one column per day with the red cuts,
     the settlement at the foot and signature boxes. Same figures as the Excel download."""
     from html import escape
     s = detail(db, u, sheet_id)
@@ -1727,10 +1735,12 @@ def print_html(db, u, sheet_id):
         ("Submitted on", _ddmm(s["submitted_on"]) or "—"), ("Received in office", _received(s)), ("Last paid expense", last_txt)])
     tables = []
     labels = {name: (english, hindi) for name, english, hindi in expense_format.HEADS.values()}
-    for offset in range(0, len(s["lines"]), 10):
-        entries = s["lines"][offset:offset + 10]
-        dates = "".join(f"<th>{_ddmm(x['date'])}</th>" for x in entries)
-        descriptions = "".join(f"<td>{e(x['description'])}</td>" for x in entries)
+    all_days = by_day(s["lines"])
+    for offset in range(0, len(all_days), 10):
+        days = all_days[offset:offset + 10]
+        entries = [x for _, day in days for x in day]
+        dates = "".join(f"<th>{_ddmm(when)}</th>" for when, _ in days)
+        descriptions = "".join("<td>" + "<br>".join(e(x["description"]) + (f" ({rs(x['total'])})" if len(day) > 1 else "") for x in day) + "</td>" for _, day in days)
         body = []
         for category in cats:
             if not any(category in line["amounts"] for line in entries):
@@ -1738,21 +1748,25 @@ def print_html(db, u, sheet_id):
             english, hindi = labels.get(category, (category, ""))
             cells = []
             subtotal = Decimal(0)
-            for line in entries:
-                value = line["amounts"].get(category)
-                subtotal += Decimal(value or 0)
-                cut = line["details"].get("cuts", {}).get(category)
+            for _, day in days:
+                value = sum(Decimal(x["amounts"].get(category) or 0) for x in day)
+                subtotal += value
+                cut = sum(Decimal(x["details"].get("cuts", {}).get(category) or 0) for x in day)
                 less = f"<br><span class=cut>less {rs(cut)}</span>" if cut else ""
                 cells.append(f"<td class=n>{rs(value) if value else ''}{less}</td>")
             body.append(f"<tr><th>{e(english)}<br><small>{e(hindi)}</small></th>{''.join(cells)}<td class=n>{rs(subtotal)}</td></tr>")
         notes = []
-        for line in entries:
-            details = line["details"]
-            faulty = details.get("bill_faulty", {}).get("reason")
-            parts = [payment_summary(line), line["note"], details.get("cut_reason"), details.get("narration"),
-                     "FAULTY BILL: " + faulty if faulty else ""]
-            notes.append("<td>" + e("; ".join(filter(None, parts))) + "</td>")
-        totals = "".join(f"<td class=n>{rs(x['total'])}</td>" for x in entries)
+        for _, day in days:
+            said = []
+            for line in day:
+                details = line["details"]
+                faulty = details.get("bill_faulty", {}).get("reason")
+                parts = "; ".join(filter(None, [payment_summary(line), line["note"], details.get("cut_reason"), details.get("narration"),
+                                                "FAULTY BILL: " + faulty if faulty else ""]))
+                if parts:
+                    said.append(e((line["description"] + ": " if len(day) > 1 and line["description"] else "") + parts))
+            notes.append("<td>" + "<br>".join(said) + "</td>")
+        totals = "".join(f"<td class=n>{rs(sum(Decimal(x['total']) for x in day))}</td>" for _, day in days)
         total = sum(Decimal(x["total"]) for x in entries)
         tables.append(f"""<table class=lines><thead><tr><th>Date / तारीख</th>{dates}<th>Total</th></tr>
             <tr><th>Details of expenses</th>{descriptions}<td></td></tr></thead><tbody>{''.join(body)}

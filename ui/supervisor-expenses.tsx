@@ -88,6 +88,14 @@ function ExpensePicker({rows,groups,selected,onAdd}:any){
  </div>;
 }
 
+/** The day's date over its column. A date another column already has is taken only when the box is left, so typing never joins two days by accident. */
+function DayDate({value,taken,change,...rest}:any){
+ const [text,T]=useState(value);
+ useEffect(()=>T(value),[value]);
+ const leave=()=>{if(text&&text!==value)change(text);else T(value)};
+ return <input type="date" {...rest} value={text} onChange={e=>{const v=e.target.value;T(v);if(v&&!taken.includes(v))change(v)}} onBlur={leave} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();leave()}}}/>;
+}
+
 function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period,suggest,heads,readonly=false}:any){
  const lines=readonly?sourceLines:sourceLines.map(categoryPayments);
  const [query,search]=useState('');
@@ -114,15 +122,35 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
  function add(){
   selectLine(lines.length);
   filter(false);search('');
-  set([...lines,blankLine(lines[lines.length-1]?.date||period?.[0]||'')]);
+  const last=lines.map(l=>l.date).sort().pop()||'';
+  let date=lines[lines.length-1]?.date||period?.[0]||'';
+  if(!compact&&last){ // The full sheet has one column for each day, so a new column is the next day.
+   const d=new Date(last+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);date=d.toISOString().slice(0,10);
+   if(period?.[1]&&date>period[1])date='';
+  }
+  set([...lines,blankLine(date)]);
   requestAnimationFrame(()=>{const el=wrap.current;if(el)el.scrollLeft=el.scrollWidth});
  }
  const sug=(l:any,c:string)=>l.id&&suggest?.[l.id]?.[c];
  const setCut=(i:number,l:any,c:string,v:string)=>{const cuts={...(l.details?.cuts||{}),[c]:v};if(!v)delete cuts[c];upd(i,{details:{...l.details,cuts}})};
  const order=categories;
- const upd=(i:number,patch:any)=>set(lines.map((l:any,j:number)=>j===i?{...l,...patch}:l));
+ const upd=(i:number,patch:any)=>set(i===lines.length?[...lines,{...blankLine(patch.date),...patch}]:lines.map((l:any,j:number)=>j===i?{...l,...patch}:l));
  const totals=Object.fromEntries(order.map((c:string)=>[c,sum(lines.map((l:any)=>DEC.test(l.amounts?.[c]||'')?l.amounts[c]:'0'))]));
  const key=(l:any)=>l.id||l.key;
+ /* One column for each day. Every expense stays its own line underneath, so its bill, payment and deduction stay with it. */
+ const days:any[]=[];
+ lines.forEach((l:any,i:number)=>{const day=l.date&&days.find(d=>d.date===l.date);if(day)day.items.push({l,i});else days.push({key:key(l),date:l.date,items:[{l,i}]})});
+ const uses=(l:any,c:string)=>c in (l.amounts||{})||!!l.details?.cuts?.[c]||!!l.details?.category_qr?.[c]||(!KM_CATS.some(k=>l.amounts?.[k])&&c==='Auto'&&!!l.details?.km)||(c==='Room accessories'&&!!l.details?.qty);
+ const hasBill=(l:any)=>!!(l.bill||l.bills?.length||l.details?.bill_received||l.details?.bill_photos?.length);
+ function slots(day:any,c:string){
+  const used=day.items.filter(({l}:any)=>uses(l,c));
+  if(used.length||readonly)return used;
+  // An empty box fills an entry without a bill. If every entry has a bill, it starts a new entry for that day.
+  const free=day.items.find(({l}:any)=>!hasBill(l));
+  return [free||{l:{...blankLine(day.date),key:'new'},i:lines.length}];
+ }
+ const nameOf=(l:any,i:number)=>l.description||'Expense '+(i+1);
+ const each=(day:any,render:any)=>day.items.map(({l,i}:any)=><div className="day-entry" key={key(l)}>{day.items.length>1&&<small>{nameOf(l,i)}</small>}{render(l,i)}</div>);
  const [choosing,choose]=useState<any>(null);
  const chosen=current?Object.keys(current.amounts):[];
  function addHead(c:string){
@@ -191,16 +219,20 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
   return <input placeholder="0" aria-label={c+' amount, line '+(i+1)} aria-invalid={!!l.amounts?.[c]&&!DEC.test(l.amounts[c])} className={'num claim-value'+(l.amounts?.[c]&&(!DEC.test(l.amounts[c])||Number(l.amounts[c])>BIG)?' bad':'')} title={DEC.test(l.amounts?.[c]||'')&&Number(l.amounts[c])>BIG?'Large amount: check it against the bill':undefined} inputMode="decimal" value={l.amounts?.[c]||''} onChange={e=>{
      const value=e.target.value.trim(),details={...l.details,category_modes:{...l.details?.category_modes},category_qr:{...l.details?.category_qr}};
      if(!value&&(!compact||!details.category_qr[c])){delete details.category_modes[c];delete details.category_qr[c]}
-     upd(i,{amounts:{...l.amounts,[c]:value},details});
+     upd(i,{date:l.date,amounts:{...l.amounts,[c]:value},details}); // The date matters when this starts a new entry.
     }}/>
  }
- const renderAmount=(l:any,i:number,c:string)=>readonly?<td key={key(l)}>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></td>:(
-   <td key={key(l)} className={Number(l.amounts[c])?"has-value":""}>
-    {claim(l,i,c)}
-    {paymentFields(l,i,c)}
-    {renderDetails(l,i,c)}
-   </td>
- );
+ const renderAmount=(day:any,c:string)=>{
+  const cells=slots(day,c);
+  return <td key={day.key} className={!readonly&&cells.some(({l}:any)=>Number(l.amounts[c]))?'has-value':''}>
+   {!cells.length&&'—'}
+   {cells.map(({l,i}:any,n:number)=><div className="day-entry" key={n}>
+    {cells.length>1&&<small>{nameOf(l,i)}</small>}
+    {readonly?<>{l.amounts[c]?inr(l.amounts[c]):'—'}{Number(l.details?.cuts?.[c])>0&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></>
+     :<>{claim(l,i,c)}{paymentFields(l,i,c)}{renderDetails(l,i,c)}</>}
+   </div>)}
+  </td>;
+ };
  return <div className="expense-matrix" ref={matrix}>
   <div className="row gap wrap matrix-tools">
    {!compact&&<strong>Expense lines</strong>}
@@ -209,7 +241,7 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
    {!compact&&<><input aria-label="Find expense head" placeholder="Find an expense head…" value={query} onChange={e=>search(e.target.value)}/>
    <label><input type="checkbox" checked={filled} onChange={e=>filter(e.target.checked)}/> Filled only</label></>}
    {!readonly&&<>{!compact&&<label><input type="checkbox" checked={legacy} onChange={e=>showLegacy(e.target.checked)}/> Additional heads</label>}
-    <button type="button" className="soft small" onClick={add}><Plus size={14}/>Add line</button></>}
+    <button type="button" className="soft small" onClick={add}><Plus size={14}/>{compact?'Add line':'Add day'}</button></>}
    {(!compact||lines.length>1)&&<b>Sheet total {inr(sum(lines.map(lineTotal)))}</b>}
   </div>
   {compact?<div className="bill-entry">
@@ -269,28 +301,31 @@ function LinesGrid({supervisor,ulb,lines:sourceLines,set,categories,modes,period
   </div>:<div className="matrix-scroll" ref={wrap}>
    <table aria-label="Expense sheet by date">
     <thead><tr><th scope="row">Date <small>तारीख</small></th>
-     {lines.map((l,i)=><th key={key(l)}>{readonly?ddmmyyyy(l.date):<div className="row"><input type="date" aria-label={'Date, line '+(i+1)} value={l.date} min={period?.[0]} max={period?.[1]} onChange={e=>upd(i,{date:e.target.value})}/>
-      <button type="button" className="textbtn danger" aria-label={'Remove line '+(i+1)} onClick={()=>set(lines.filter((_,j)=>i!==j))}><X size={14}/></button></div>}</th>)}
+     {days.map(day=><th key={day.key}>{readonly?ddmmyyyy(day.date):<DayDate aria-label={'Date, line '+(day.items[0].i+1)} value={day.date} min={period?.[0]} max={period?.[1]} taken={days.filter(d=>d!==day).map(d=>d.date)}
+       change={(date:string)=>set(lines.map((l:any,j:number)=>day.items.some((x:any)=>x.i===j)?{...l,date}:l))}/>}</th>)}
      <th>Total (₹)</th></tr>
-     <tr><th>Details of expenses <small>खर्चों का विवरण</small></th>{lines.map((l,i)=><th key={key(l)}>{readonly?l.description:<textarea rows={2} aria-label={'Description, line '+(i+1)} value={l.description} placeholder="Route or purpose" onChange={e=>upd(i,{description:e.target.value})}/>}</th>)}<th/></tr>
+     <tr><th>Details of expenses <small>खर्चों का विवरण</small></th>{days.map(day=><th key={day.key}>{day.items.map(({l,i}:any)=><div className="day-entry day-what" key={key(l)}>
+      {readonly?<span>{l.description}</span>:<textarea rows={day.items.length>1?1:2} aria-label={'Description, line '+(i+1)} value={l.description} placeholder="Route or purpose" onChange={e=>upd(i,{description:e.target.value})}/>}
+      {day.items.length>1&&<b>{inr(lineTotal(l))}</b>}
+      {!readonly&&<button type="button" className="textbtn danger" title={'Remove '+nameOf(l,i)} aria-label={'Remove line '+(i+1)} onClick={()=>set(lines.filter((_,j)=>i!==j))}><X size={14}/></button>}</div>)}</th>)}<th/></tr>
     </thead>
     <tbody>
     {visible.map(({row,key:c,label,hindi},index)=><React.Fragment key={c}>
-     {!query&&!filled&&groups[row]&&visible[index-1]?.row!==row&&<tr className="matrix-group"><th>{groups[row]}</th><td colSpan={lines.length+1}/></tr>}
-     <tr><th scope="row">{label}<small lang="hi">{hindi}</small></th>{lines.map((l,i)=>renderAmount(l,i,c))}<td>{Number(totals[c])?inr(totals[c]):'—'}</td></tr>
+     {!query&&!filled&&groups[row]&&visible[index-1]?.row!==row&&<tr className="matrix-group"><th>{groups[row]}</th><td colSpan={days.length+1}/></tr>}
+     <tr><th scope="row">{label}<small lang="hi">{hindi}</small></th>{days.map(day=>renderAmount(day,c))}<td>{Number(totals[c])?inr(totals[c]):'—'}</td></tr>
     </React.Fragment>)}
-    {!visible.length&&<tr><td colSpan={lines.length+2}>No matching expense heads</td></tr>}
-    <tr><th>Remarks <small>अन्य खर्चों के लिए टिप्पणी</small></th>{lines.map((l,i)=><td key={key(l)}>{readonly?l.note:<><input aria-label={'Notes, line '+(i+1)} value={l.note} onChange={e=>upd(i,{note:e.target.value})}/><label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.bill_pending} onChange={e=>upd(i,{details:{...l.details,bill_pending:e.target.checked}})}/>Bill to come</label></>}</td>)}<td/></tr>
-    {!readonly&&<tr><th>Narration</th>{lines.map((l,i)=><td key={key(l)}><input aria-label={'Narration, line '+(i+1)} value={l.details?.narration||''} onChange={e=>upd(i,{details:{...l.details,narration:e.target.value}})}/></td>)}<td/></tr>}
-    <tr><th>Deductions</th>{lines.map((l,i)=><td key={key(l)}>{cutTotal(l)>0&&<><b className="fs-red">− {inr(cutTotal(l))}</b>{!readonly&&<input placeholder="Reason" value={l.details.cut_reason||''} onChange={e=>upd(i,{details:{...l.details,cut_reason:e.target.value}})}/>}</>}</td>)}<td>{inr(sum(lines.map(cutTotal)))}</td></tr>
+    {!visible.length&&<tr><td colSpan={days.length+2}>No matching expense heads</td></tr>}
+    <tr><th>Remarks <small>अन्य खर्चों के लिए टिप्पणी</small></th>{days.map(day=><td key={day.key}>{each(day,(l:any,i:number)=>readonly?l.note:<><input aria-label={'Notes, line '+(i+1)} value={l.note} onChange={e=>upd(i,{note:e.target.value})}/><label className="fs-sub fs-tick"><input type="checkbox" checked={!!l.details?.bill_pending} onChange={e=>upd(i,{details:{...l.details,bill_pending:e.target.checked}})}/>Bill to come</label></>)}</td>)}<td/></tr>
+    {!readonly&&<tr><th>Narration</th>{days.map(day=><td key={day.key}>{each(day,(l:any,i:number)=><input aria-label={'Narration, line '+(i+1)} value={l.details?.narration||''} onChange={e=>upd(i,{details:{...l.details,narration:e.target.value}})}/>)}</td>)}<td/></tr>}
+    <tr><th>Deductions</th>{days.map(day=><td key={day.key}>{day.items.filter(({l}:any)=>cutTotal(l)>0).map(({l,i}:any)=><div className="day-entry" key={key(l)}>{day.items.length>1&&<small>{nameOf(l,i)}</small>}<b className="fs-red">− {inr(cutTotal(l))}</b>{!readonly&&<input placeholder="Reason" value={l.details.cut_reason||''} onChange={e=>upd(i,{details:{...l.details,cut_reason:e.target.value}})}/>}</div>)}</td>)}<td>{inr(sum(lines.map(cutTotal)))}</td></tr>
     </tbody>
-    <tfoot><tr><th>Total submitted</th>{lines.map(l=><td key={key(l)}>{inr(lineTotal(l))}</td>)}<td>{inr(sum(lines.map(lineTotal)))}</td></tr></tfoot>
+    <tfoot><tr><th>Total submitted</th>{days.map(day=><td key={day.key}>{inr(sum(day.items.map((x:any)=>lineTotal(x.l))))}</td>)}<td>{inr(sum(lines.map(lineTotal)))}</td></tr></tfoot>
    </table>
   </div>}
   {!readonly&&<>
   {paymentError(lines)&&<p role="alert" className="error">{paymentError(lines)}</p>}
   {invalidAmounts(lines)&&<p role="alert" className="error">Enter amounts using digits and a decimal point, for example 35.50. Totals exclude entries marked invalid.</p>}
-  <p className="muted small">Choose <b>Company QR</b> for full payment or enter the exact QR amount for a split. <b>Less</b> deducts from the claim. Select a suggested deduction to apply it.</p>
+  <p className="muted small">Choose <b>Company QR</b> for full payment or enter the exact QR amount for a split. <b>Less</b> deducts from the claim. Select a suggested deduction to apply it.{!compact&&<> Expenses of the same date share one column. For a second bill of the same kind on one day, use <b>Quick entry</b>, then <b>Add line</b>.</>}</p>
   </>}
  </div>;
 }

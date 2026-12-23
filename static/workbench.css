@@ -359,3 +359,9 @@ input[list]::-webkit-calendar-picker-indicator{display:none!important}
 .qri-picker .qri-payment input[inputmode=decimal]{text-align:right}
 .match-payments .qri-payment{min-width:122px}
 .qri-option label:has(input[type=checkbox]){display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+
+/* Full sheet: several expenses of one day in one column */
+.matrix-scroll .day-entry+.day-entry{margin-top:6px;padding-top:6px;border-top:1px dashed #b9cfcb}
+.matrix-scroll .day-what{display:flex;align-items:center;gap:6px;text-align:left}
+.matrix-scroll .day-what>:first-child{flex:1}
+.matrix-scroll .day-what b{white-space:nowrap;font-size:12px}
