@@ -31,6 +31,12 @@ Links and WhatsApp work side by side. A supervisor can use either one. Everythin
 6. Send one photo and check it under **Messages**. **Needs Accounts** means it could not be filed. **Change** files a bill or QR that is still to be checked as something else. A photo already added to a draft, paid or sent as a sheet is not moved.
 7. A number nobody linked shows under **Numbers not linked yet**. Its photo is not opened, so ask the person to send it again after linking. Accounts must be running for photos to be read.
 
+### How a photo without a word is recognised
+
+- **Payment QR:** a UPI code, unless the photo is also a readable bill with a date, item and total. Such a bill waits in Bill photos, because it may already be paid.
+- **Wage sheet and expense sheet:** the heading, or the lines every sheet has (week, ULB, supervisor). The dates come from the sheet when they can be read, otherwise from the day it was sent. The dates used show under **Messages**.
+- **Bill:** everything else. It is added to the draft only when the date, item and total are clear and the total fits the prices on the bill.
+
 ### Captions
 
 The words may be in English, Hindi or Marathi (bill, QR, wages, expenses; बिल, QR, मज़दूरी, मजुरी, खर्च), written with the photo or in a message up to 10 minutes before it.

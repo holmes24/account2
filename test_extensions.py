@@ -2738,6 +2738,39 @@ class SupervisorLinks(Base):
         self.assertIn("added to draft", send(181, full))
         self.assertIn("check in Bill photos", send(60, full.replace("39.00", "49.00") + sb.CHECK_AMOUNT))
 
+    def test_whatsapp_photos_without_words_are_told_apart(self):
+        import field_interakt as wa
+        import supervisor_bills as sb
+        from unittest.mock import patch
+        bill = "Demo Shop\nDate: 22/03/2026\nXerox copies 34 x 2.50\nTotal: Rs. 85.00"
+        merchant = (b"png", "Demo Shop", "demo.shop@example", "", "")
+        def what(text, qr=None, plain="", caption=""):
+            with patch.object(wa.qr_inbox, "read_image", return_value=qr or (b"png", "", "", "", "")), \
+                    patch.object(sb, "read_text", return_value=text), patch.object(sb, "plain_text", return_value=plain), \
+                    patch.object(wa.fl, "today", return_value=date(2026, 3, 25)):
+                x = wa.prepare(self.picture(140), caption)
+            return x["kind"], x.get("period")
+        self.assertEqual(what("Scan and pay\nRs. 250.00", merchant), ("qr", None))
+        self.assertEqual(what(bill, merchant), ("bill", []), "A bill with a payment QR printed on it")
+        self.assertEqual(what(bill), ("bill", []))
+        self.assertEqual(what("WAGE SHEET\nWeek : 16/03/2026 to 22/03/2026"), ("wage", ["2026-03-16", "2026-03-22"]))
+        self.assertEqual(what("ULB : Demo\nWeek : 46/03/2026 to 22/03/2026", plain="Name | 16/03 | 17/03 | 18/03 | 19/03 | 20/03 | 21/03 | 22/03 | Total"),
+                         ("wage", ["2026-03-16", "2026-03-22"]), "No heading, and the week is read from the columns")
+        self.assertEqual(what("WAGE SHEET", plain="16/03 17/03 19/03 20/03 21/03"), ("wage", []), "A missing day is not guessed")
+        self.assertEqual(what("EXPENSES SHEET"), ("expense", []))
+        self.assertEqual(what("EXPENSES SHEET 01/03/2026 to 10/03/2026", caption="Expense 11/03/2026 to 20/03/2026"), ("expense", []), "The supervisor's own dates win")
+        self.assertTrue(sb._adds_up(bill, "85.00"))
+        self.assertTrue(sb._adds_up("Pen 10.00\nFile 20.00\nTotal 30.00", "30.00"))
+        self.assertTrue(sb._adds_up("Auto\nTotal 70", "70"))
+        wrong = "Date : 21/03/2026\nCourier 1 95.00 95.00\nTotal : 75.00"
+        self.assertFalse(sb._adds_up(wrong, "75.00"))
+        sid, _, _ = self.make("Told Apart QA")
+        with patch.object(sb, "read_text", return_value=wrong):
+            self.assertIn("check in Bill photos", self.ok(self.acct.post(f"/api/supervisor-links/import/{sid}", data=dict(caption="Bill"), files={"file": ("c.png", self.picture(20))}))["result"])
+        with connect() as db:
+            g = json.loads(db.execute("SELECT guess FROM fs_bill WHERE supervisor=?", (sid,)).fetchone()[0])
+        self.assertEqual((g["amount"], g["review_reason"]), ("", sb.MISMATCH), "A misread total is not offered")
+
     def test_whatsapp_number_shared_with_attendance(self):
         import hashlib
         import hmac

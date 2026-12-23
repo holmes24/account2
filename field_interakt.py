@@ -319,6 +319,47 @@ def workbook_info(raw, kind):
     return "expense", [r["date"] for r in expenses.parse_sheet(raw)], [], ""
 
 
+def heading_days(text):
+    """First and last day from a table heading such as 14/12 15/12 16/12: at least five days, none missing."""
+    today = fl.today()
+    for line in text.splitlines():
+        found = re.findall(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])", line)
+        if len(found) < 5:
+            continue
+        days = [datetime(today.year, int(m), int(d)).date() for d, m in found]
+        if days[0] > today:
+            days = [d.replace(year=d.year - 1) for d in days]
+        if all((b - a).days == 1 for a, b in zip(days, days[1:])):
+            return days[0].isoformat(), days[-1].isoformat()
+    raise ValueError("No heading days")
+
+
+def sheet_period(text):
+    """The dates written on a photographed sheet, such as 14/12/2026 to 20/12/2026. Blank when they are not clear."""
+    found = re.findall(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{4})\s*(?:to|-|–|—)\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b", text, re.I)
+    try:
+        start, end = dates_in(" ".join(found[0])) if len(set(found)) == 1 else heading_days(text)
+    except ValueError:
+        try:
+            start, end = heading_days(text)
+        except ValueError:
+            return []
+    days = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).days
+    age = (fl.today() - datetime.fromisoformat(start).date()).days
+    return [start, end] if 0 <= days <= 31 and 0 <= age <= 120 else []
+
+
+def sheet_kind(text):
+    """Which sheet a photo without a word shows, from its heading or from the lines every such sheet has."""
+    if re.search(r"\bwages?\s+sheet\b", text, re.I):
+        return "wage"
+    if re.search(r"\bexpenses?\s+sheet\b", text, re.I) or bills.guess(text).get("whole_sheet"):
+        return "expense"
+    if re.search(r"\b(?:week|work\s+period)\b", text, re.I) and re.search(r"\b(?:ulb|supervisor|workers?)\b", text, re.I) and not re.search(r"\btotal\s*:?\s*(?:rs|₹)", text, re.I):
+        return "wage"
+    return ""
+
+
 def prepare(raw, caption):
     """Read outside the write transaction. Keep uncertain values for Accounts."""
     kind = tag_of(caption)
@@ -335,14 +376,18 @@ def prepare(raw, caption):
         except ValueError:
             image = None
         if image and image[2]:
-            return dict(kind="qr", image=image)
+            text = bills.read_text(data, Path(name).suffix)
+            seen = bills.guess(text)
+            if not all(seen.get(k) for k in ("date", "category", "amount")):
+                return dict(kind="qr", image=image)
+            # A shop bill with a payment QR printed on it. Accounts check whether it was already paid.
+            return dict(kind="bill", data=data, name=name, text=text + "\nPayment QR on this bill", days=[], period=[], town="")
     text = bills.read_text(data, Path(name).suffix)
-    if not kind:
-        if re.search(r"\bwage[s]?\s+sheet\b", text, re.I):
-            kind = "wage"
-        elif re.search(r"\bexpense[s]?\s+sheet\b", text, re.I):
-            kind = "expense"
-    return dict(kind=kind or "bill", data=data, name=name, text=text, days=[], period=[], town="")
+    kind = kind or sheet_kind(text) or "bill"
+    period = []
+    if kind in ("wage", "expense") and not dates_in(caption):
+        period = sheet_period(text) or ([] if name.endswith(".pdf") else sheet_period(bills.plain_text(data)))
+    return dict(kind=kind, data=data, name=name, text=text, days=[], period=period, town="")
 
 
 def route(db, sid, key, caption, when, file, ref=None):
@@ -389,7 +434,7 @@ def route(db, sid, key, caption, when, file, ref=None):
     p = dict(kind=kind, period_start=start, period_end=end, ulb=sup["ulb"])
     result = fl.send_paper(db, user, sup, p, name, raw, sheet_text=file.get("text", ""))
     ref["id"] = result["id"]
-    return f"{kind.title()} sheet #{result['id']} • " + ("ready for comparison" if name.endswith(".xlsx") else "photo for review")
+    return f"{kind.title()} sheet #{result['id']} • {start[8:]}/{start[5:7]}/{start[:4]} to {end[8:]}/{end[5:7]}/{end[:4]} • " + ("ready for comparison" if name.endswith(".xlsx") else "photo for review")
 
 
 def keep(raw):
