@@ -2,7 +2,7 @@
 setlocal
 title FieldLedger DEMO - keep this window open during the demo
 cd /d "%~dp0"
-if not exist "outputs\Demo data\accounts.sqlite3" call "Reset demo.cmd" quiet
+if not exist "outputs\Demo data\accounts.sqlite3" call "%~dp0Reset demo.cmd" quiet
 if not exist "outputs\Demo data\accounts.sqlite3" exit /b 1
 netstat -ano | findstr /r /c:":8785 .*LISTENING" >nul
 if not errorlevel 1 (
