@@ -53,6 +53,8 @@ test('private phone link sends expenses and wages, then shows both in history',a
   await expect(page.getByRole('heading',{name:'Sent to Accounts'})).toBeVisible();
   await button('Go to first screen').click();
  };
+ await button('English').click();
+ await button(/Type on the phone/).click();
  await expect(button(/Add today/)).toBeVisible();
  await fits(page);
  await button(/Add today/).click();

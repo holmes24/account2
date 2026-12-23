@@ -2,7 +2,7 @@
    Expense sheet, wage sheet, bill photos, payment QR and paper sheets; each goes to Accounts to verify. */
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ArrowLeft,Banknote,Bike,Bus,Camera,Check,ChevronRight,CloudOff,Coffee,Copy,CupSoda,Files,FileText,Fuel,Hotel,ImagePlus,Languages,Package,Plus,QrCode,ReceiptText,Trash2,TrainFront,Utensils,UsersRound,X,Home as HomeIcon,ReceiptIndianRupee} from 'lucide-react';
+import {ArrowLeft,Banknote,Bike,Bus,Camera,Check,ChevronRight,CloudOff,Coffee,Copy,CupSoda,Files,FileText,Fuel,Hotel,ImagePlus,Languages,Package,Plus,QrCode,ReceiptText,Trash2,Volume2,TrainFront,Utensils,UsersRound,X,Home as HomeIcon,ReceiptIndianRupee} from 'lucide-react';
 import {WORDS} from './field-words';
 
 const token=location.pathname.split('/')[2]||'';
@@ -22,6 +22,9 @@ async function api(path:string,data?:any,keepalive=false){
 }
 const store={get:(k:string)=>{try{return localStorage.getItem(k)}catch{return null}},set:(k:string,v:string|null)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{/* private browsing */}}};
 let lang=store.get('fl-lang')==='hi'?1:0;
+/* Reads the words aloud with the phone's own voice, for people who do not read easily. */
+const speak=(text:string)=>{const s=window.speechSynthesis;if(!s)return;s.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=lang?'hi-IN':'en-IN';u.rate=.9;s.speak(u)};
+const easy=()=>store.get('fl-view')!=='type';
 const t=(key:string)=>WORDS[key]?.[lang]??key;
 const say=(e:any)=>e instanceof NoNet?t(navigator.onLine?'server':'offline'):e.message;
 const uid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
@@ -105,11 +108,12 @@ function Home({h,reload,flip}:any){
  const list=(items:any[])=>items.length?<div className="list">{items.map(f=><FormRow key={f.id} f={f}/>)}</div>:<p className="hint">{t('nothing')}</p>;
  return <div className="screen home">
   <header className="hero"><div><small>{t('hello')} · {dm(h.today)}</small><h1>{h.name}</h1><p>{[h.code,h.ulb,h.pc&&'PC '+h.pc].filter(Boolean).join(' · ')}</p></div>
-   <button className="langbtn" onClick={flip}><Languages size={17}/>{lang?'English':'हिंदी'}</button></header>
+   <button className="langbtn" onClick={()=>flip()}><Languages size={17}/>{lang?'English':'हिंदी'}</button></header>
   <main>
    <div className="phoneTabs">{['work','follow','history'].map((v,i)=>
     <button key={v} aria-pressed={view===v} onClick={()=>{V(v);if(i)reload()}}>{t(v)}{i===1&&open.length+h.late.length>0&&<b>{open.length+h.late.length}</b>}</button>)}</div>
    {view==='work'&&<>
+    <button className="btn line toEasy" onClick={()=>{store.set('fl-view',null);flip(true)}}><Camera size={20}/>{t('ez_photo')}</button>
     <button className="todayAction" disabled={busy} onClick={quick}>
      <span>{needsReview?<ReceiptText/>:<Plus/>}</span>
      <div><b>{t(needsReview?'open_today':'add_today')}</b><small>{t('expense')} · {current?span(current.period_start,current.period_end):span(...h.periods[0] as [string,string])}</small></div>
@@ -132,6 +136,67 @@ function Home({h,reload,flip}:any){
    </section>}
    <p className="hint center">{t('private')}</p>
   </main></div>
+}
+
+/* ---------------- Easy screen: one big button for each thing, then a photo, then Send ---------------- */
+type Snap={kind:string,file:File,key:string};
+let snap:Snap|null=null;
+const EASY:[string,any][]=[['bill',ReceiptText],['qr',QrCode],['wage',UsersRound],['expense',ReceiptIndianRupee]];
+const hold=(kind:string)=>(files:File[])=>{snap={kind,file:files[0],key:uid()};go('/snap/'+snap.key)};
+const Listen=({text}:{text:string})=>'speechSynthesis' in window?<button type="button" className="listen" aria-label={t('ez_listen')+': '+text} onClick={()=>speak(text)}><Volume2 size={24}/></button>:null;
+function Language({choose}:any){
+ return <div className="screen success easyLang"><Languages size={54}/><button className="btn main" lang="hi" onClick={()=>choose(1)}>हिंदी</button><button className="btn line" onClick={()=>choose(0)}>English</button></div>;
+}
+function Easy({h,reload,flip}:any){
+ const back=h.forms.filter((f:any)=>['draft','changing','returned'].includes(f.state.key)),sent=h.forms.filter((f:any)=>!back.includes(f)).slice(0,3);
+ return <div className="screen home easy">
+  <header className="hero"><div><h1>{h.name}</h1><p>{h.ulb}</p></div><button className="langbtn" onClick={()=>flip()}><Languages size={17}/>{lang?'English':'हिंदी'}</button></header>
+  <main>
+   <div className="easyAsk"><h2>{t('ez_ask')}</h2><Listen text={t('ez_ask')+' '+EASY.map(([k])=>t('ez_'+k)).join(', ')}/></div>
+   <div className="easyCards">{EASY.map(([k,Icon])=><section key={k} className={'easyCard '+k}>
+    <label className="easyShoot"><span className="easyIcon"><Icon size={40}/><i><Camera size={17}/></i></span><b>{t('ez_'+k)}</b><small>{t('ez_'+k+'_sub')}</small>
+     <input type="file" accept="image/*" capture="environment" aria-label={t('ez_'+k)+': '+t('camera')} onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value='';if(f.length)hold(k)(f)}}/></label>
+    <div className="easyFoot"><Listen text={t('ez_'+k)+'. '+t('ez_'+k+'_sub')}/><Pick label={t('ez_gallery')} icon={ImagePlus} accept="image/jpeg,image/png,image/webp" onFiles={hold(k)} kind="line small"/></div></section>)}</div>
+   {h.late.length>0&&<section><h2>{t('late')}</h2><div className="list">{h.late.map((x:any)=><Late key={x.id} x={x} reload={reload}/>)}</div></section>}
+   {back.length>0&&<section><h2>{t('unfinished')}</h2><div className="list">{back.slice(0,3).map((f:any)=><FormRow key={f.id} f={f}/>)}</div></section>}
+   {sent.length+h.bills.length+h.qrs.length>0&&<section><h2>{t('ez_mine')}</h2><div className="list">{sent.map((f:any)=><FormRow key={f.id} f={f}/>)}
+    {h.bills.slice(0,3).map((b:any)=><div className="item" key={'b'+b.id}><span className="tile expense"><ReceiptText size={20}/></span><span className="grow"><b>{t('ez_bill')}{b.amount?' · '+rs(b.amount):''}</b><span className={'pill '+(b.tab==='processed'?'green':'blue')}>{t(b.tab==='processed'?'processed':'s_received')}</span></span></div>)}
+    {h.qrs.slice(0,3).map((q:any)=><div className="item" key={'q'+q.id}><span className="tile expense"><QrCode size={20}/></span><span className="grow"><b>{t('ez_qr')}{q.merchant?' · '+q.merchant:''}</b><span className={'pill '+(q.status==='confirmed'?'green':q.status==='dismissed'?'red':'blue')}>{t(q.status==='pending'?'s_received':q.status==='confirmed'?'s_paid':'dismissed')}</span></span></div>)}</div></section>}
+   <button className="btn plain mt" onClick={()=>{store.set('fl-view','type');flip(true)}}>{t('ez_type')}<ChevronRight size={18}/></button>
+   <p className="hint center">{t('private')}</p>
+  </main></div>;
+}
+function CheckPhoto({h}:any){
+ const [x,X]=useState<Snap|null>(snap),[url,U]=useState(''),[busy,B]=useState(false),[err,E]=useState(''),[done,D]=useState('');
+ const sheet=x?.kind==='wage'||x?.kind==='expense',choices=(x?.kind==='wage'?h.weeks:h.periods).slice(0,2);
+ // A sheet is usually sent just after its dates end, so in the first days the earlier dates are chosen.
+ const days=(a:string,b:string)=>Math.round((at(b).getTime()-at(a).getTime())/864e5);
+ const [amount,Amount]=useState('');
+ const [pick,P]=useState(days(choices[0][0],h.today)<3?1:0),[ulb,Ulb]=useState(h.ulb||h.my_ulbs[0]||'');
+ useEffect(()=>{if(!x){replace('/');return}const u=URL.createObjectURL(x.file);U(u);return()=>URL.revokeObjectURL(u)},[x]);
+ if(!x)return null;
+ const leave=()=>{snap=null;replace('/')};
+ const send=async()=>{
+  B(true);E('');
+  try{
+   const d=new FormData();d.set('file',await shrink(x.file));let r:any;
+   if(x.kind==='bill')r=await api('bills',d);
+   else if(x.kind==='qr'){d.set('date',h.today);d.set('key',x.key);d.set('amount',amount);r=await api('qr',d)}
+   else{d.set('kind',x.kind);d.set('period_start',choices[pick][0]);d.set('period_end',choices[pick][1]);d.set('ulb',ulb);r=await api('paper',d)}
+   const text=t(r.duplicate?'ez_dup':'ez_sent');D(text);speak(text);
+  }catch(e){E(e instanceof NoNet?t('ez_keep'):say(e));if(e instanceof NoNet)speak(t('ez_keep'))}finally{B(false)}
+ };
+ if(done)return <div className="screen success"><span className="tick"><Check size={52}/></span><h1>{done}</h1><p className="lead">{t('ez_'+x.kind)}</p><p className="hint">{t('ez_sent_sub')}</p>
+  <Pick label={t('another')} camera kind="main" accept="image/*" onFiles={(f:File[])=>{snap={kind:x.kind,file:f[0],key:uid()};X(snap);D('');Amount('')}}/><button className="btn line" onClick={leave}>{t('home')}</button></div>;
+ return <div className="screen hasfoot easyCheck"><header className="bar"><button className="round" aria-label={t('back')} disabled={busy} onClick={leave}><ArrowLeft/></button><div><h1>{t('ez_'+x.kind)}</h1></div></header>
+  <main className={x.kind==='bill'?'':'withAsk'}>{url&&<img className="easyPhoto" src={url} alt={t('ez_'+x.kind)}/>}
+   <div className="easyAsk"><h2>{t('ez_clear')}</h2><Listen text={t('ez_clear')+' '+t('ez_send')+', '+t('ez_again')}/></div>
+   {x.kind==='qr'&&<label className="f">{t('ez_much')}<span className="rupee"><i>₹</i><input inputMode="decimal" placeholder="0" value={amount} onChange={e=>Amount(money(e.target.value))}/></span></label>}
+   {sheet&&<><h2>{t(x.kind==='wage'?'which_week':'which_period')}</h2><div className="choices">{choices.map((p:string[],i:number)=><button type="button" key={p[0]} aria-pressed={pick===i} onClick={()=>P(i)}><b>{span(p[0],p[1])}</b><small>{x.kind==='wage'?t(i?'last_week':'this_week'):i?'':t('now_period')}</small></button>)}</div>
+    {x.kind==='wage'&&(h.my_ulbs.length!==1||!ulb)&&<><h2>{t('which_ulb')}</h2><Town h={h} value={ulb} set={Ulb}/></>}</>}
+  </main>
+  <footer className="foot"><Warn>{err}</Warn><div className="easyActs"><button className="btn main easySend" disabled={busy||(x.kind==='wage'&&!ulb.trim())} onClick={send}>{busy?t('ez_wait'):<><Check size={26}/>{t('ez_send')}</>}</button>
+   {!busy&&<Pick label={t('ez_again')} camera accept="image/*" onFiles={(f:File[])=>{snap={...x,file:f[0],key:uid()};X(snap);E('')}}/>}</div></footer></div>;
 }
 
 /* ---------------- Choosing dates and town ---------------- */
@@ -458,6 +523,7 @@ function Paper({h}:any){
  </Screen>;
 }
 
+let asked=false;
 function App(){
  const [route,R]=useState(location.hash.slice(1)||'/'),[h,H]=useState<any>(null),[err,E]=useState<any>(null),[,again]=useState(0);
  const load=async()=>{try{H(await api('home'));E(null)}catch(e){E(e)}};
@@ -472,15 +538,18 @@ function App(){
   window.addEventListener('online',update);window.addEventListener('offline',update);
   return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)};
  },[]);
- const flip=()=>{lang=lang?0:1;store.set('fl-lang',lang?'hi':'en');again(n=>n+1)};
+ const choose=(v:number)=>{lang=v;store.set('fl-lang',v?'hi':'en');again(n=>n+1)};
+ const flip=(keep?:any)=>{if(keep===true){again(n=>n+1);scrollTo(0,0)}else choose(lang?0:1)};
  if(err&&(!h||err instanceof LinkOff))return <div className="screen success"><span className="tick off"><CloudOff size={38}/></span><h1>FieldLedger</h1><p>{say(err)}</p>{!(err instanceof LinkOff)&&<button className="btn main" onClick={load}>{t('retry')}</button>}</div>;
  if(!h)return <div className="screen success"><p className="hint">{t('loading')}</p></div>;
+ if(route==='/'&&!store.get('fl-lang')&&!asked)return <Language choose={(v:number)=>{asked=true;choose(v)}}/>;
  const [,page,id,sub,arg]=route.split('/');
+ if(page==='snap')return <CheckPhoto key={id} h={h}/>;
  if(page==='new')return <NewForm key={id} kind={id==='wage'?'wage':'expense'} h={h}/>;
  if(page==='form')return <Sheet key={id} id={Number(id)} sub={sub} arg={arg} h={h}/>;
  if(page==='bills')return <Bills h={h}/>;
  if(page==='qr')return <Qr h={h}/>;
  if(page==='paper')return <Paper h={h}/>;
- return <>{(err||offline)&&<Warn>{offline?t('offline'):say(err)}</Warn>}<Home h={h} reload={load} flip={flip}/></>;
+ return <>{(err||offline)&&<Warn>{offline?t('offline'):say(err)}</Warn>}{easy()?<Easy h={h} reload={load} flip={flip}/>:<Home h={h} reload={load} flip={flip}/>}</>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

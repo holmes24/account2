@@ -21,6 +21,8 @@ test('private phone link opens drafts and sends complete sheets to Accounts',asy
  const wage=await draft('wage',{split:false,teams:['First','Second'].map(name=>({id:name,names:[name],days:{'2026-03-02':{t:'20'}}}))});
  await page.setViewportSize({width:375,height:812});
  await page.goto(path);
+ await page.getByRole('button',{name:'English'}).click();
+ await page.getByRole('button',{name:/Type on the phone/}).click();
  await expect(page.locator('.hero h1')).toHaveText('Field Portal QA');
  for(const name of ['Send bills','Payment QR','Paper sheet'])await expect(page.getByRole('button',{name:new RegExp(name)})).toBeVisible();
  const send=async()=>{
