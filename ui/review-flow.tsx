@@ -153,7 +153,7 @@ export function NoticeBell({user,open}:any){
  useEffect(()=>{const t=setInterval(()=>load(),60000);return()=>clearInterval(t)},[user?.id]);
  if(!d)return null;
  const n=d.count;
- return <><button className={'soft small rv-bell'+(n?' hot':'')} onClick={()=>{load();S(true)}} title="Notices: remarks and sheets waiting" aria-label={n?`${n} notice${n===1?'':'s'}`:'Notices'}><Bell size={15}/>{n>0?<span>{n}<span className="word"> notice{n===1?'':'s'}</span></span>:<span className="word">Notices</span>}</button>
+ return <><button className={'soft small rv-bell'+(n?' hot':'')} onClick={()=>{load();S(true)}} title="Notices: remarks and sheets waiting"><Bell size={15}/>{n>0?`${n} notice${n===1?'':'s'}`:'Notices'}</button>
   {show&&<Modal wide title="Notices" sub="Coordinators’ fooding decisions, open remarks on sheets, sheets waiting for you, and checks taking longer than 3 working days (Sundays and holidays are not counted)." onClose={()=>S(false)}>
    <div className="pad">{d.items.length?d.items.map((i:any,k:number)=><button key={k} className={'rv-notice '+i.type+(i.mine?' mine':'')} onClick={async()=>{S(false);if(i.notice)await api(`weekly-fooding/notices/${i.notice}/seen`,{}).catch(()=>{});open(i.entity,i.id);load()}}>
     {i.type==='remark'?<MessageSquareWarning size={17}/>:<Bell size={17}/>}

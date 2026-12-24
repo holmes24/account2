@@ -132,7 +132,7 @@ export function Reconciliation(){
 
 // ---------------- Dashboard metrics ----------------
 // Tiles someone has to act on: shown in amber when they are not zero.
-export function DashboardMetrics({go,range,next,version,dates,board}:any){
+export function DashboardMetrics({go,range,next,version,dates}:any){
  const [ulb,U]=useState('');
  const path='dashboard?'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
  const [result,err,reload]=useLoad<any>(path,[version]);
@@ -144,7 +144,7 @@ export function DashboardMetrics({go,range,next,version,dates,board}:any){
    {ulb&&<button type="button" className="soft small" onClick={()=>{S('');U('')}}>Clear {ulb}</button>}
   </form></header>;
  const d=result;
- if(err||!d)return <>{board}{next(null)}<section className="panel wb-section financeOverview">{header}
+ if(err||!d)return <>{next(null)}<section className="panel wb-section financeOverview">{header}
   {err?<><ErrorText e={err}/><Reload load={reload}/></>:<p role="status">Loading metrics…</p>}</section></>;
  const target:any={documents:'Document inbox',unverified_expenses:'Expenses',pending_wage:'Wages',pending_pcs:'Approvals',pending_sign:'Approvals',approved_payable:'Payments',paid:'Payments',advances:'Advances',overdue:'Advances',unallocated:'Reconciliation',sync_failures:'Integrations'};
  const hint:any={documents:'Files to check under Uploaded files',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
@@ -152,7 +152,7 @@ export function DashboardMetrics({go,range,next,version,dates,board}:any){
  const balances=d.metrics.filter(m=>m.kind==='money');
  const params=new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
  const biggest=Math.max(1,...d.weekly_payments.map(x=>Number(x.amount)));
- return <>{board}{next(d)}
+ return <>{next(d)}
  {d.exceptions.length>0&&<section className="panel wb-section"><header className="wb-head"><div><h2>Problems found</h2><p className="muted">Click one to open the page where it is fixed.</p></div></header><div className="wb-body"><ul className="exlist">{d.exceptions.map((x,i)=><li key={i}><button className="linklike" onClick={()=>go(exTarget(x.link))}><Pill v={x.kind}/> {x.text}</button></li>)}</ul></div></section>}
  <section className="panel wb-section financeOverview">{header}
  <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])} title={hint[m.key]}><span>{m.key==='advances'?'Advances not settled':m.key==='paid'?'Paid':m.label}</span><strong>{inr(m.value)}</strong></button>)}</div>

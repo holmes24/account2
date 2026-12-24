@@ -2,7 +2,7 @@ import {QrInbox,PaymentPicker,ComparisonQr} from './qr-inbox';
 import {CompanyQrAmount,ReviewPanel,LineTools,SheetFacts} from './review-flow';
 import React,{useEffect,useMemo,useState} from 'react';
 import {plainText} from './plain';
-import {RotateCw,ChevronLeft,ChevronRight,MessageCircle,Search,Plus,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
+import {ChevronLeft,ChevronRight,MessageCircle,Search,Plus,Download,Pencil,UsersRound,Smartphone,X,History,Upload,GitCompare,Printer} from 'lucide-react';
 import {api,sum,Modal} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,L,inr,Signed,stamp,ddmmyyyy,Pill} from './workbench';
 import {FieldTeam} from './field-team';
@@ -543,7 +543,6 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     <div className="row gap mt"><button className="primary" disabled={invalidLines(edit.lines)} onClick={saveEdit}>Save changes</button><button className="soft" onClick={()=>{Ed(null);E2('')}}>Cancel</button></div>
    </>:<>
     <div className="sheetbar"><StatePill state={s.pay?.state}/><span>Claimed <b>{inr(s.total)}</b></span><span>To pay <b><Signed v={Number(s.settlement?.excess)>0?'-'+s.settlement.excess:s.checks?.payable_total}/></b></span><button className="textbtn small" onClick={()=>document.getElementById('sheet-money')?.scrollIntoView({behavior:'smooth',block:'start'})}>Go to settlement and payment</button></div>
-    <div className="sheetcols"><div className="sheetmain">
     {canWrite&&s.pay?.status!=='Draft'&&<div className="row gap" style={{marginBottom:12,alignItems:'center'}}>
      <a className="soft" href={`/api/supervisor-expenses/${id}/xlsx`}><Download size={14}/>Download Excel</a><a className="soft" target="_blank" rel="noopener" href={`/api/supervisor-expenses/${id}/print`}><Printer size={14}/>Print sheet</a>
      <span className="muted small">{s.pay?.status==='Rejected'?'This sheet is rejected.':s.pay?.status==='Approved'?'This sheet is approved, so it is locked.':'This sheet is waiting for approval, so it is locked.'} To change a bill, return it to draft below{s.pay?.status==='Approved'?' (only while nothing is paid)':''}.</span>
@@ -586,6 +585,11 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
       return <tr key={l.id} className={real.length?'fs-flagged':''}><td>{ddmmyyyy(l.date)}</td><td>{l.description||'—'}<small>{[shortMode(l.payment_mode),extra,l.note].filter(Boolean).join(' · ')}</small><BillMark l={l} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/><LineTools l={l} status={s.pay?.status||s.status} canWrite={canWrite&&s.pay?.status!=='Rejected'} changed={async()=>{await load();changed()}}/></td>{used.map((c:string)=><td key={c} className="num">{l.amounts[c]?inr(l.amounts[c]):''}{l.details?.cuts?.[c]&&<small className="fs-red">− {inr(l.details.cuts[c])}</small>}<CompanyQrAmount line={l} category={c}/></td>)}<td className="num"><BillAmount line={l}/>{cutTotal(l)>0&&<small className="fs-red">− {inr(cutTotal(l))}{l.details?.cut_reason?' · '+l.details.cut_reason:''}</small>}</td>
       <td className="fs-check">{real.length?real.map((t:string,k:number)=><span key={k} className="fs-flag">⚠ {t}</span>):<span className="fs-ok">✓ OK</span>}{flags.includes(ADV)&&<small className="muted">Paid in cash, not QR</small>}</td></tr>})}</tbody>
      <tfoot><tr><td></td><td><b>Sheet total</b></td>{used.map((c:string)=><td key={c} className="num"><b>{inr(s.category_totals[c])}</b></td>)}<td className="num"><b>{inr(s.total)}</b></td><td></td></tr></tfoot></table></div></details></>}
+    <div id="sheet-money" className="sheetmoney">
+    <Settlement s={s} id={id} canWrite={canWrite} user={user} changed={async()=>{await load();changed()}}/>
+    {s.pay?.status!=='Draft'&&<ReviewPanel key={s.version} entity="expense" id={id} user={user} changed={async()=>{await load();changed()}}/>}
+    <PayPanel s={s} id={id} user={user} canWrite={canWrite} compare={compare} changed={async()=>{await load();changed()}}/>
+    </div>
     <SheetFacts s={s} id={id} canWrite={canWrite} changed={async()=>{await load();changed()}}/>
     <details className="fold"><summary>Category totals</summary>
     <div className="fs-cats">{used.map((c:string)=><div key={c} className={Number(s.category_totals[c])>0?'':'muted'}><span>{c}</span><b>{inr(s.category_totals[c])}</b></div>)}<div className="fs-grand"><span>Grand total</span><b>{inr(s.total)}</b></div></div></details>
@@ -593,12 +597,6 @@ function SheetView({id,initialLines="all",opts,close,changed,addBill,canWrite,up
     {ups?.items?.length>0&&(()=>{const row=(x:any)=><div key={x.id} className="history"><GitCompare size={15}/><div style={{flex:1}}><b>{x.file_name}</b> <span className="muted small">uploaded {stamp(x.received)}{x.settled_at?' · final sheet saved '+stamp(x.settled_at):''}</span></div>{upPill(x.status)}<button className="textbtn small" onClick={()=>compare(x.id)}>Open comparison</button></div>;
      const [latest,...older]=ups.items;return <><h3 className="mt">Supervisor's uploaded sheet</h3>{row(latest)}{older.length>0&&<details className="mt"><summary className="muted small">Earlier uploads ({older.length}) — kept for reference</summary>{older.map(row)}</details>}</>})()}
     <details className="fold"><summary>History</summary><HistoryList items={s.history}/></details>
-    </div>
-    <aside id="sheet-money" className="sheetmoney" aria-label="Settlement and payment">
-    <Settlement s={s} id={id} canWrite={canWrite} user={user} changed={async()=>{await load();changed()}}/>
-    {s.pay?.status!=='Draft'&&<ReviewPanel key={s.version} entity="expense" id={id} user={user} changed={async()=>{await load();changed()}}/>}
-    <PayPanel s={s} id={id} user={user} canWrite={canWrite} compare={compare} changed={async()=>{await load();changed()}}/>
-    </aside></div>
    </>}
   </div>
  </Modal>;
@@ -976,16 +974,7 @@ function PaperUpload({opts,current,close,saved}:any){
   <Busy label="Upload sheet" disabled={!file||!f.supervisor||!f.period_start||!f.period_end} run={async()=>{const d=new FormData();for(const k in f)d.set(k,f[k]);d.set('file',file!);await api('supervisor-submissions/paper-expense',d);await saved(Number(f.supervisor))}}/></div></Modal>;
 }
 
-/** The bill itself, large enough to read. Click to zoom in where you clicked; the arrow turns a sideways photo. */
-function BillPhoto({src,name}:any){
- const [zoom,Zoom]=useState(false),[turn,Turn]=useState(0);const box=React.useRef<HTMLDivElement>(null);
- if(/\.pdf$/i.test(name))return <div className="photo"><iframe src={src} title={name}/></div>;
- const click=(e:any)=>{const r=e.currentTarget.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;Zoom(!zoom);requestAnimationFrame(()=>{const d=box.current;if(d&&!zoom){d.scrollLeft=x*d.scrollWidth-d.clientWidth/2;d.scrollTop=y*d.scrollHeight-d.clientHeight/2}})};
- return <div className="photo"><div className={'photo-view'+(zoom?' zoomed':'')} ref={box}><button className="photo-img" aria-label={zoom?'Show the whole photo':'Zoom in on the photo'} onClick={click}><img src={src} alt={'Bill photo '+name} style={{transform:turn?`rotate(${turn}deg)`:undefined}}/></button></div>
-  <div className="photo-tools"><button className="soft small" onClick={()=>Zoom(!zoom)}>{zoom?'Whole photo':'Zoom in'}</button><button className="soft small" onClick={()=>Turn((turn+90)%360)}><RotateCw size={14}/>Turn</button><a className="textbtn small" href={src} target="_blank" rel="noopener">Open in a new window</a></div></div>;
-}
-
-function BillCard({b,opts,drafts,awaited,changed,locked=false,desk=false}:any){
+function BillCard({b,opts,drafts,awaited,changed,locked=false}:any){
  const g=b.guess||{};
  const [f,F]=useState<any>({date:g.date||'',category:g.category||'',amount:g.amount||'',description:'',payment_mode:'',into_sheet:''});
  const [err,E]=useState(''),[skip,S]=useState<string|null>(null),[big,Big]=useState(false),[check,Check]=useState(false);
@@ -995,8 +984,8 @@ function BillCard({b,opts,drafts,awaited,changed,locked=false,desk=false}:any){
  const late=target.startsWith('line:');
  const add=async()=>{E('');if(locked&&!fit){E('Choose a date within this sheet period.');return}try{if(late)await api(`supervisor-expenses/bills/${b.id}/attach`,{line:Number(target.slice(5))});else await api(`supervisor-expenses/bills/${b.id}/add`,{...f,standard_period:target==='new'&&!fit,into_sheet:target==='new'?'':target});changed()}catch(x:any){E(x.message)}};
  const src=`/api/supervisor-expenses/bills/${b.id}/file`;
- return <div className={'billcard'+(desk?' desk':'')}>
-  {desk?<BillPhoto src={src} name={b.name}/>:  <button className="billthumb" onClick={()=>Big(true)} title="Open the photo large">{/\.pdf$/i.test(b.name)?<span>PDF</span>:<img src={src} alt={b.name} loading="lazy"/>}</button>}
+ return <div className="billcard">
+  <button className="billthumb" onClick={()=>Big(true)} title="Open the photo large">{/\.pdf$/i.test(b.name)?<span>PDF</span>:<img src={src} alt={b.name} loading="lazy"/>}</button>
   <div className="billform">
    <div className="billhead"><b>{b.sup_name}</b>{b.name!=='WhatsApp.jpg'&&<small>{b.name}</small>}{g.whole_sheet?<span className="pill amber">This is a whole expense sheet</span>:!g.amount?<span className="pill amber">Check amount</span>:b.readable?<span className="pill good">Read from photo, please check</span>:<span className="pill amber">Could not read, type the figures</span>}{g.review_reason&&<span className="why">{g.review_reason}</span>}</div>
    {g.sheet_form?<><p>Hand-filled sheet for {ddmmyyyy(g.period_start)} to {ddmmyyyy(g.period_end)}.</p>{check&&<PhotoSheet b={b} opts={opts} close={()=>Check(false)} changed={async()=>{Check(false);await changed(b.sup_name)}}/>}</>:<>
@@ -1004,7 +993,7 @@ function BillCard({b,opts,drafts,awaited,changed,locked=false,desk=false}:any){
    <div className="fields billfields">
     <L label="Date on bill"><input type="date" value={f.date} onChange={e=>F({...f,date:e.target.value})}/></L>
     <L label="Category"><select value={f.category} onChange={e=>F({...f,category:e.target.value})}><option value="">Choose…</option>{opts.categories.map((c:string)=><option key={c}>{c}</option>)}</select></L>
-    <L label="Amount (₹)"><input inputMode="decimal" className="amount" value={f.amount} onChange={e=>F({...f,amount:e.target.value})} onKeyDown={e=>{if(desk&&e.key==='Enter'){e.preventDefault();add()}}} placeholder="0"/></L>
+    <L label="Amount (₹)"><input inputMode="decimal" value={f.amount} onChange={e=>F({...f,amount:e.target.value})} placeholder="0"/></L>
     <L label="Add to sheet"><select disabled={locked} value={target} onChange={e=>F({...f,into_sheet:e.target.value})}>{drafts.map((d:any)=><option key={d.id} value={d.id}>Draft {ddmmyyyy(d.period_start)} – {ddmmyyyy(d.period_end)}</option>)}<option value="new">New sheet for this expense period</option>
      {awaited.length>0&&<optgroup label="Bill for an expense already entered (waiting for its bill)">{awaited.map((a:any)=><option key={a.id} value={'line:'+a.id}>{ddmmyyyy(a.date)} · {a.description||a.categories} · {inr(a.total)} ({a.state})</option>)}</optgroup>}</select></L>
    </div>
@@ -1044,15 +1033,11 @@ export function BillPhotos({opts,canWrite,changed,open,whatsapp}:any){
  const items=list?.items||[];
  const todo=items.filter((x:any)=>x.status==='To check');
  const done=items.filter((x:any)=>x.status!=='To check');
- const [pick,Pick]=useState(0);
- const current=todo.find((x:any)=>x.id===pick)||todo[0];
- /* hold on to the photo being checked, so a new one arriving does not take its place */
- React.useEffect(()=>{if(current&&current.id!==pick)Pick(current.id)},[current?.id]);
  const sups=[...new Set(todo.map((x:any)=>x.supervisor))] as number[];
  const [drafts,setDrafts]=useState<any>({});
  useEffect(()=>{sups.forEach(s=>{if(!drafts[s])api(`supervisor-expenses/bills/drafts?supervisor=${s}`).then(r=>setDrafts((d:any)=>({...d,[s]:r.items}))).catch(()=>{})})},[list]);
  const refresh=async()=>{setDrafts({});await Promise.all([load(),loadAw()]);changed&&changed()};
- return <Section title="Photos to check" sub="Clear bills are added by themselves. Compare each one here with its photo, then add it."
+ return <Section title="Photos to check" sub="Clear bills are added by themselves. Only the ones that need you are listed here."
   actions={<><select value={sup} onChange={e=>{Sup(Number(e.target.value));N("");setDestinations([])}} aria-label="Supervisor"><option value={0}>All supervisors</option>{opts.supervisors.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select>{whatsapp&&<button className="soft" onClick={whatsapp}><MessageCircle size={15}/>WhatsApp messages</button>}{canWrite&&<button className="soft" onClick={()=>Paper(true)}><Upload size={15}/>Upload hand-filled sheet</button>}{canWrite&&<button className="primary" onClick={()=>Up(true)}><Upload size={15}/>Upload bill photos</button>}</>}>
   <ErrorText e={err}/>{note&&<Note>{note}</Note>}
   {open&&destinations.map(d=><button key={d.sheet} type="button" className="soft small" onClick={()=>open(d.sheet)}>Open expense sheet · {ddmmyyyy(d.start)} – {ddmmyyyy(d.end)}</button>)}
@@ -1061,9 +1046,7 @@ export function BillPhotos({opts,canWrite,changed,open,whatsapp}:any){
     {key:'description',label:'For',render:(r:any)=><>{r.description||'—'}<small>{r.categories}{r.note?' · '+r.note:''}</small></>},{key:'total',label:'Amount',money:true},{key:'state',label:'Sheet',render:(r:any)=><>{r.state}<small>{ddmmyyyy(r.period_start)} – {ddmmyyyy(r.period_end)}</small></>},
     {key:'days',label:'Waiting',render:(r:any)=><span className={r.days>7?'warn':''}>{r.days} day{r.days===1?'':'s'}</span>,num:true}]}/>
    <p className="muted small">When the bill comes, upload its photo and choose the expense under “Bill for an expense already entered”, or open the sheet and press “Bill received” on the line.</p></details>}
-  {current?<div className="billdesk">
-   <div className="billqueue" role="group" aria-label="Photos to check">{todo.map((b:any)=><button key={b.id} aria-pressed={b.id===current.id} onClick={()=>Pick(b.id)}>{/\.pdf$/i.test(b.name)?<span className="thumb">PDF</span>:<img className="thumb" src={`/api/supervisor-expenses/bills/${b.id}/file`} alt="" loading="lazy"/>}<span><b>{b.sup_name}</b><small>{b.guess?.whole_sheet||b.guess?.sheet_form?'Whole sheet':b.guess?.amount?inr(b.guess.amount)+(b.guess?.category?', '+b.guess.category:''):'Amount not read'}</small></span></button>)}</div>
-   <BillCard desk key={current.id+":"+JSON.stringify(current.guess)} b={current} opts={opts} drafts={drafts[current.supervisor]||[]} awaited={awaited.filter((a:any)=>a.supervisor===current.supervisor)} changed={async(who?:string)=>{const at=todo.findIndex((x:any)=>x.id===current.id);Pick((todo[at+1]||todo[at-1])?.id||0);await refresh();if(who)N(`Sheet of ${who} is ready to compare. Open it on the Supervisor expenses tab, under “Uploaded supervisor sheets”, settle each difference, then press “Save final sheet”.`)}}/></div>
+  {todo.length?<div className="billlist">{todo.map((b:any)=><BillCard key={b.id+":"+JSON.stringify(b.guess)} b={b} opts={opts} drafts={drafts[b.supervisor]||[]} awaited={awaited.filter((a:any)=>a.supervisor===b.supervisor)} changed={async(who?:string)=>{await refresh();if(who)N(`Sheet of ${who} is ready to compare. Open it on the Supervisor expenses tab, under “Uploaded supervisor sheets”, settle each difference, then press “Save final sheet”.`)}}/>)}</div>
    :<p className="muted">{items.length?'All photos are dealt with.':'No bill photos yet. Press “Upload bill photos” when a supervisor sends photos instead of a filled paper form.'}</p>}
   {done.length>0&&<details className="billdone"><summary>{done.length} photo{done.length===1?'':'s'} already dealt with</summary>
    <DataTable search={false} rows={done} cols={[{key:'sup_name',label:'Supervisor'},{key:'name',label:'Photo',render:(r:any)=><a href={`/api/supervisor-expenses/bills/${r.id}/file`} target="_blank" rel="noopener">{r.name}</a>},
