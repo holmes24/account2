@@ -158,3 +158,7 @@ FieldLedger uses a separate CPU OCR environment so the optional model dependenci
 The first PaddleOCR run downloads the English recognition and mobile detection models. Photos and rendered PDF pages are processed locally. In automatic mode a failed Paddle run falls back to Tesseract. Set FIELDLEDGER_OCR_ENGINE to paddle or tesseract to select an engine explicitly before starting the server. In Uploaded files, open a processed photo and expand the unclear text list to highlight a reading on the original. Recognition scores help locate ambiguous text; the auditor still confirms the amount and column.
 
 After installing the application requirements and Chrome, run npm ci, npm run build, and npm run test:browser. The browser tests launch a disposable workspace on port 18784 and run axe on the signed-in dashboard and claim analytics. Run node browser-tests/devtools-smoke.cjs to verify the live workspace on port 8784 with an isolated Chrome DevTools MCP profile. npm run devtools starts the MCP server over standard input/output.
+
+## Optional red design
+
+The app opens with the left-menu design. An earlier red account book design is kept as an option in `designs/red` (built screens) and on the branch `design-red-account-book` (source). On Windows, double-click **Start red design demo.cmd** to see it at http://127.0.0.1:8787 with its own made-up data. Elsewhere, set `FIELDLEDGER_DESIGN=red` before starting the server. It is a snapshot: later improvements to the left-menu design are not in it.

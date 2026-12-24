@@ -13,7 +13,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-DATA, FILES = HERE / "outputs" / "Demo data", HERE / "outputs" / "Demo files"
+RED = sys.argv[1:] == ["red"]  # the optional red design has its own demo data
+NAME, SITE = ("Red design demo", "http://127.0.0.1:8787") if RED else ("Demo", "http://localhost:8785")
+DATA, FILES = HERE / "outputs" / f"{NAME} data", HERE / "outputs" / f"{NAME} files"
 MARK = "Made by Reset demo.txt"
 if DATA.exists():
     # Delete only a folder this program made.
@@ -219,7 +221,7 @@ with TestClient(app) as sig:
 
 (FILES / "Demo logins.txt").write_text(f"""FieldLedger demo (made-up names and figures)
 
-Open:  http://localhost:8785   (double-click "Start demo.cmd" first)
+Open:  {SITE}   (double-click "{'Start red design demo.cmd' if RED else 'Start demo.cmd'}" first)
 
 Accounts:              accounts
 Signatory:             signatory

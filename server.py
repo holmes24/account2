@@ -438,8 +438,11 @@ async def whatsapp(req:Request):
                     audit(db,owner,"Received business message","document",did,"Sender "+clean(msg.get("from")))
     return {"ok":True}
 
+# FIELDLEDGER_DESIGN=red shows the optional red account book design kept in designs/red. Only the screens differ;
+# any file the design does not have still comes from static/.
+DESIGN=BASE/"designs"/"red" if os.environ.get("FIELDLEDGER_DESIGN")=="red" else None
 @app.get("/")
-def index(): return FileResponse(BASE/"static"/"index.html")
+def index(): return FileResponse((DESIGN or BASE/"static")/"index.html")
 
 # FieldLedger v2 (new design), built from web/ into static/v2. Every /v2 page serves the same index.html;
 # the browser router picks the screen. The classic screens above stay unchanged.
@@ -452,5 +455,7 @@ def v2(rest:str=""):
     if not (V2/"index.html").exists(): raise HTTPException(404,"The new design is not built yet. In the web folder run: npm install, then npm run build.")
     return FileResponse(V2/"index.html",headers={"Cache-Control":"no-store"})
 
-app.mount("/static",StaticFiles(directory=BASE/"static"),name="static")
+screens=StaticFiles(directory=BASE/"static")
+if DESIGN: screens.all_directories=[DESIGN,*screens.all_directories]
+app.mount("/static",screens,name="static")
 
