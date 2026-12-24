@@ -49,6 +49,8 @@ COLUMNS = dict(source="'WhatsApp'", kind="''", ref="0", digest="''", name="''", 
 def migrate(db):
     from field_attendance import SCHEMA as ATTENDANCE
     db.executescript(SCHEMA + ATTENDANCE)
+    if "seen" not in {r["name"] for r in db.execute("PRAGMA table_info(fs_attendance_read)")}:
+        db.execute("ALTER TABLE fs_attendance_read ADD COLUMN seen TEXT NOT NULL DEFAULT ''")
     have = {r["name"] for r in db.execute("PRAGMA table_info(fs_interakt_job)")}
     for name, default in COLUMNS.items():
         if name not in have:

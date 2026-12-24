@@ -66,8 +66,11 @@ def stop_reading(db, user):
 
 
 def state(db):
-    row = db.execute("SELECT url,login,looked,found,problem FROM fs_attendance_read").fetchone()
-    return dict(row) if row else None
+    row = db.execute("SELECT url,login,looked,found,problem,seen FROM fs_attendance_read").fetchone()
+    if not row:
+        return None
+    seen = json.loads(row["seen"] or "{}")
+    return dict(row, seen=seen if seen.get("day") == fl.today().isoformat() else None)
 
 
 def photos(c, base, token, day):
@@ -102,21 +105,30 @@ def look():
         linked = {r["phone"][-10:]: r["phone"] for r in db.execute("SELECT phone FROM fs_interakt_sender")}
     if not setup or not PASS_FILE.is_file():
         return dict(found=0)
-    found, problem = 0, ""
+    found, problem, seen = 0, "", dict(day=fl.today().isoformat(), listed=0, last="", registered=[], anyone="")
     try:
         if linked:
             with client() as c:
                 for r in photos(c, setup["url"], PASS_FILE.read_text(encoding="utf8").strip(), fl.today().isoformat()):
+                    came = str(r.get("received_at_utc") or "") if r.get("media_url") else ""
+                    seen["anyone"] = max(seen["anyone"], came)  # Only the time, never who.
                     phone = linked.get(re.sub(r"\D", "", str(r.get("sender_phone") or ""))[-10:])
                     if not phone or not r.get("event_id") or not str(r.get("media_url") or "").startswith("https://"):
                         continue
                     received = str(r.get("received_at_utc") or datetime.now(timezone.utc).isoformat())
+                    # What the website lists today, so a missing photo can be traced to the right side.
+                    seen["listed"] += 1
+                    seen["last"] = max(seen["last"], received)
+                    if r.get("employee_id") and phone[-4:] not in seen["registered"]:
+                        seen["registered"].append(phone[-4:])
                     found += take(phone, str(r["event_id"]), received, r["media_url"], str(r.get("caption") or ""))
     except PermissionError:
         problem = "The attendance website asks you to sign in again."
     except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError):
         problem = "The attendance website could not be read. It will be tried again."
     with transaction() as db:
+        if not problem:
+            db.execute("UPDATE fs_attendance_read SET seen=?", (json.dumps(seen),))
         db.execute("UPDATE fs_attendance_read SET looked=CASE WHEN ?='' THEN ? ELSE looked END,found=found+?,problem=?", (problem, now(), found, problem))
     return dict(found=found, problem=problem)
 

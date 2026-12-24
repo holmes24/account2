@@ -89,7 +89,8 @@ function FromAttendance({d,done}:any){
  const [address,A]=useState('https://'),[login,N]=useState(''),[password,P]=useState('');
  const a=d.attendance;
  return <Section title="Read photos from the attendance website" sub="Use this when Interakt sends every message to attendance and must stay that way. FieldLedger looks once a minute and takes only photos from numbers linked here. Nothing changes in Interakt or attendance.">
-  {a&&<Note kind={a.problem?'warn':'good'}>{a.problem?<b>{a.problem}</b>:<><b>On.</b> Signed in as {a.login}. {a.looked?`Last looked ${stamp(a.looked)}.`:''} Photos taken: {a.found}.</>}</Note>}
+  {a&&<Note kind={a.problem?'warn':'good'}>{a.problem?<b>{a.problem}</b>:<><b>On.</b> Signed in as {a.login}. {a.looked?`Last looked ${stamp(a.looked)}.`:''} Photos taken: {a.found}.{a.seen&&<><br/>Photos the attendance website lists today from linked numbers: <b>{a.seen.listed}</b>{a.seen.last?`, last one received ${stamp(a.seen.last)}`:''}.{a.seen.anyone&&<><br/>Newest photo there from anyone: <b>{stamp(a.seen.anyone)}</b>.</>}</>}</>}</Note>}
+  {!!a?.seen?.registered.length&&<Note kind="warn"><b>Bills can be lost.</b> The number ending {a.seen.registered.join(', ')} is registered for attendance. The attendance website may keep only one photo a day from it.</Note>}
   <div className="row gap wrap"><L label="Attendance website"><input type="url" value={address} onChange={e=>A(e.target.value)}/></L>
    <L label="Attendance login name"><input autoComplete="off" value={login} onChange={e=>N(e.target.value)}/></L>
    <L label="Attendance password"><input type="password" autoComplete="new-password" value={password} onChange={e=>P(e.target.value)}/></L>

@@ -2843,6 +2843,11 @@ class SupervisorLinks(Base):
             box = self.ok(self.acct.get("/api/whatsapp-inbox"))
             self.assertEqual((box["attendance"]["found"], box["attendance"]["problem"]), (1, ""))
             self.assertNotIn("918888800000", json.dumps(box), "Attendance staff never show here")
+            self.assertEqual((box["attendance"]["seen"]["listed"], box["attendance"]["seen"]["registered"]), (1, []))
+            self.assertEqual(box["attendance"]["seen"]["anyone"], "2026-03-25T05:00:00")
+            listed[0]["employee_id"] = "E1"
+            fa.look()
+            self.assertEqual(self.ok(self.acct.get("/api/whatsapp-inbox"))["attendance"]["seen"]["registered"], ["0078"], "Registered for attendance: photos can be lost")
             refuse.append(1)
             self.assertIn("sign in again", fa.look()["problem"])
             self.assertEqual({m for m, p in asked if p != "/api/auth/login"}, {"GET"}, "It only looks")
