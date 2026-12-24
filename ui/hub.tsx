@@ -84,15 +84,15 @@ export function PaymentHub({go,user,openWage,openFooding}:any){
 }
 
 /** Advances page, first tab: the field supervisor advance list (same list as on Expenses) with totals by PC. */
-export function SupervisorAdvances({canWrite}:any){
+export function SupervisorAdvances({canWrite,open}:any){
  const [opts]=useLoad<any>('supervisor-expenses/options',[]);
  const [rep]=useLoad<any>('reports/supervisor-advances-by-pc?format=json',[]);
  return <>
-  <Section title="Still to adjust, by PC" sub="Advances given to field supervisors and not yet taken off an expense sheet or returned." actions={<><a className="soft small" href="/api/reports/supervisor-advances-by-pc?format=xlsx">Excel</a><a className="soft small" href="/api/reports/supervisor-advances?format=xlsx">Excel, one row per advance</a></>}>
+  {opts&&<AdvancesSection canWrite={canWrite} supervisors={opts.supervisors} open={open}/>}
+  {rep?.rows?.length>0&&<Section title="Still to adjust, by PC" sub="Advances given to field supervisors and not yet taken off an expense sheet or returned." actions={<><a className="soft small" href="/api/reports/supervisor-advances-by-pc?format=xlsx">Excel</a><a className="soft small" href="/api/reports/supervisor-advances?format=xlsx">Excel, one row per advance</a></>}>
    <DataTable search={false} rows={(rep?.rows||[]).map((r:any,i:number)=>({id:i,pc:r[0],sups:r[1],n:r[2],given:r[3],left:r[4],oldest:r[5]}))} cols={[{key:'pc',label:'PC',render:(r:any)=>r.pc==='Total'?<b>Total</b>:r.pc},{key:'sups',label:'Supervisors',num:true},{key:'n',label:'Advances',num:true},{key:'given',label:'Amount given',money:true},{key:'left',label:'Still to adjust',money:true},{key:'oldest',label:'Oldest given on',render:(r:any)=>r.oldest?ddmmyyyy(r.oldest):''}]}
     empty="No supervisor advances are waiting to be adjusted."/>
-  </Section>
-  {opts&&<AdvancesSection canWrite={canWrite} supervisors={opts.supervisors}/>}
+  </Section>}
  </>;
 }
 
@@ -105,39 +105,43 @@ export function NextSteps({go,role,claimsToReview=0,work,dash,openFooding}:any){
  const n=(x:number,one:string,many:string)=>`${x} ${x===1?one:many}`;
  const accounts=role==='Accounts'||role==='Signatory';
  const [exceptions,issue]=useLoad<any>(accounts?'expense-exceptions':null,[role]);
- const tasks:{who:string,text:string,where?:[string,string?],week?:string,button:string}[]=[];
+ const tasks:{area:string,text:string,where?:[string,string?],week?:string,button:string}[]=[];
  const pp=(x:number)=>n(x,'person','people');
+ const count=(key:string)=>Number(exceptions?.[key]||0);
+ const metric=(key:string)=>Number(dash?.metrics?.find((m:any)=>m.key===key)?.value||0);
  const fsDraft=fs.filter((x:any)=>x.state==='Draft').length;
  const wcDraft=wc.filter((c:any)=>c.status==='Draft').length;
  const fsToPay=fs.filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).length;
  const wcToPay=hasPayments?wc.filter((c:any)=>c.status==='Approved'&&!['Paid','Via claims'].includes(wp[c.id]?.state)).length:0;
  const waitPC=wc.filter((c:any)=>c.status==='Submitted'&&c.pcs).length;
  const waitSign=wc.filter((c:any)=>c.status===(c.pcs?'Coordinator confirmed':'Submitted')).length+fs.filter((x:any)=>x.state==='Waiting for approval').length;
+ if(role==='Signatory'&&(waitSign||claimsToReview))tasks.push({area:'Approvals',text:`Approve ${n(waitSign+claimsToReview,'sheet or claim','sheets and claims')} waiting for you`,where:['Approvals'],button:'Open approvals'});
+ if(role==='Signatory')for(const w of food)if(w.sign)tasks.push({area:'Fooding',text:`Approve weekly fooding for ${pp(w.sign)}, ${inr(w.sign_amount)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
  if(accounts){
-  if(docsToCheck)tasks.push({who:'Accounts',text:`Check ${n(docsToCheck,'uploaded file','uploaded files')}`,where:['Document inbox'],button:'Open uploaded files'});
-  if(Number(exceptions?.wages))tasks.push({who:'Accounts',text:`Check ${n(Number(exceptions.wages),'new wage sheet','new wage sheets')} from supervisors`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
-  if(fsDraft)tasks.push({who:'Accounts',text:`Finish ${n(fsDraft,'supervisor expense sheet','supervisor expense sheets')} and press “Send for checking”`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
-  if(wcDraft)tasks.push({who:'Accounts',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')} and send ${wcDraft===1?'it':'them'}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
-  if(fsToPay)tasks.push({who:'Accounts',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, then mark paid`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
-  if(wcToPay)tasks.push({who:'Accounts',text:`Pay ${n(wcToPay,'approved wage sheet','approved wage sheets')}, then mark paid`,where:['Wages','Paid wages'],button:'Open paid wages'});
+  if(count('bills'))tasks.push({area:'Expenses',text:`Check ${n(count('bills'),'bill photo','bill photos')}`,where:['Expenses','Bill photos'],button:'Open bill photos'});
+  if(count('pending'))tasks.push({area:'Expenses',text:`Confirm ${n(count('pending'),'QR payment','QR payments')}`,where:['Expenses','QR payments'],button:'Open QR payments'});
+  if(count('unmatched'))tasks.push({area:'Expenses',text:`Link ${n(count('unmatched'),'confirmed QR payment','confirmed QR payments')} to an expense`,where:['Expenses','QR payments'],button:'Open QR payments'});
+  if(count('comparisons'))tasks.push({area:'Expenses',text:`Compare ${n(count('comparisons'),'sheet','sheets')} a supervisor sent with our record`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
+  if(count('holds'))tasks.push({area:'Expenses',text:`Decide ${n(count('holds'),'amount on hold','amounts on hold')}`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
+  if(fsDraft)tasks.push({area:'Expenses',text:`Finish ${n(fsDraft,'supervisor expense sheet','supervisor expense sheets')} and press “Send for checking”`,where:['Expenses','Supervisor expenses'],button:'Open supervisor expenses'});
+  if(count('wages'))tasks.push({area:'Wages',text:`Check ${n(count('wages'),'new wage sheet','new wage sheets')} from supervisors`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
+  if(wcDraft)tasks.push({area:'Wages',text:`Finish ${n(wcDraft,'wage sheet','wage sheets')} and send ${wcDraft===1?'it':'them'}`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
+  for(const w of food)if(w.draft)tasks.push({area:'Fooding',text:`Check weekly fooding for ${pp(w.draft)} (${weekLabel(w.week_start)}) and send it to the coordinator`,week:w.week_start,button:'Open fooding list'});
+  if(fsToPay)tasks.push({area:'Pay',text:`Pay ${n(fsToPay,'approved supervisor sheet','approved supervisor sheets')}, then mark paid`,where:['Expenses','Pay supervisors'],button:'Open pay supervisors'});
+  if(wcToPay)tasks.push({area:'Pay',text:`Pay ${n(wcToPay,'approved wage sheet','approved wage sheets')}, then mark paid`,where:['Wages','Paid wages'],button:'Open paid wages'});
+  for(const w of food)if(w.pay)tasks.push({area:'Pay',text:`Pay weekly fooding for ${pp(w.pay)}, ${inr(w.pay_amount)} (${weekLabel(w.week_start)}), then record the payment`,week:w.week_start,button:'Open fooding list'});
+  if(docsToCheck)tasks.push({area:'Files',text:`Check ${n(docsToCheck,'uploaded file','uploaded files')}`,where:['Document inbox'],button:'Open uploaded files'});
+  if(metric('overdue'))tasks.push({area:'Advances',text:`Follow up ${n(metric('overdue'),'advance','advances')} with late bills`,where:['Advances'],button:'Open advances'});
+  if(metric('unallocated'))tasks.push({area:'Payments',text:`Match ${n(metric('unallocated'),'company payment','company payments')} to a claim`,where:['Reconciliation'],button:'Open match payments'});
+  if(metric('sync_failures'))tasks.push({area:'Scanify',text:`Retry ${n(metric('sync_failures'),'Scanify fetch','Scanify fetches')} that failed`,where:['Scanify Data'],button:'Open Scanify counts'});
  }
- if(accounts)for(const w of food){
-  if(w.draft)tasks.push({who:'Accounts',text:`Check weekly fooding for ${pp(w.draft)} (${weekLabel(w.week_start)}) and send it to the coordinator`,week:w.week_start,button:'Open fooding list'});
-  if(w.pay)tasks.push({who:'Accounts',text:`Pay weekly fooding for ${pp(w.pay)}, ${inr(w.pay_amount)} (${weekLabel(w.week_start)}), then record the payment`,week:w.week_start,button:'Open fooding list'});
- }
- if(role==='Signatory')for(const w of food)if(w.sign)tasks.unshift({who:'Signatory',text:`Approve weekly fooding for ${pp(w.sign)}, ${inr(w.sign_amount)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
- if(role==='PCS')for(const w of food)if(w.coordinator)tasks.push({who:'PC',text:`Approve or hold weekly fooding for ${pp(w.coordinator)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
- if(role==='Signatory'&&(waitSign||claimsToReview))tasks.unshift({who:'Signatory',text:`Approve ${n(waitSign+claimsToReview,'sheet or claim','sheets and claims')} waiting for you`,where:['Approvals'],button:'Open approvals'});
- if(role==='PCS'&&waitPC)tasks.push({who:'PC',text:`Confirm ${n(waitPC,'wage sheet','wage sheets')} sent to you`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
- if(role==='Auditor')tasks.push({who:'Auditor',text:'Download the reports you need, or see who changed what',where:['Reports'],button:'Open reports'});
- const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Prepare weekly fooding',['Fooding','Weekly list']],['Record an advance',['Advances','Field supervisors']],['Download a report',['Reports']],['How FieldLedger works',['Help']]]:[['Download a report',['Reports']],['How FieldLedger works',['Help']]];
- return <section className="panel wb-section nextsteps"><header className="wb-head"><div><h2>What to do next</h2><p className="muted">{role?`Signed in as ${role==='PCS'?'Project Coordinator':role}. Review your pending work.`:'Sign in to see your list.'}</p></div>{role&&<strong className="task-count">{tasks.length} {tasks.length===1?'task':'tasks'}</strong>}</header>
-  <div className="wb-body">{role&&(tasks.length?<ol className="todo">{tasks.map(x=><li key={x.text}><span>{x.text}</span><button className="primary small" onClick={()=>x.week?openFooding(x.week):go(...x.where!)}>{x.button} <ChevronRight size={14}/></button></li>)}</ol>:<p className="alldone">Nothing is waiting for you right now.</p>)}
+ if(role==='PCS')for(const w of food)if(w.coordinator)tasks.push({area:'Fooding',text:`Approve or hold weekly fooding for ${pp(w.coordinator)} (${weekLabel(w.week_start)})`,week:w.week_start,button:'Open fooding list'});
+ if(role==='PCS'&&waitPC)tasks.push({area:'Wages',text:`Confirm ${n(waitPC,'wage sheet','wage sheets')} sent to you`,where:['Wages','Scanify wages'],button:'Open wage sheets'});
+ if(role==='Auditor')tasks.push({area:'Reports',text:'Download the reports you need, or see who changed what',where:['Reports'],button:'Open reports'});
+ const quick:[string,[string,string?]][]=accounts?[['Enter a supervisor bill',['Expenses','Supervisor expenses']],['Make a wage sheet',['Wages','Scanify wages']],['Prepare weekly fooding',['Fooding','Weekly list']],['Record an advance',['Advances','Field supervisors']]]:[];
+ return <section className="panel wb-section nextsteps"><header className="wb-head"><div><h2>What to do next</h2></div>{role&&<strong className="task-count">{tasks.length} {tasks.length===1?'task':'tasks'}</strong>}</header>
+  <div className="wb-body">{role&&(tasks.length?<ul className="todo">{tasks.map(x=><li key={x.text}><span className={'area area-'+x.area.toLowerCase()}>{x.area}</span><span className="grow">{x.text}</span><button className="soft small" onClick={()=>x.week?openFooding(x.week):go(...x.where!)}>{x.button} <ChevronRight size={14}/></button></li>)}</ul>:<p className="alldone">Nothing is waiting for you right now.</p>)}
    {accounts&&issue&&<p role="alert">Could not load expense exceptions. {issue}</p>}
-   {accounts&&exceptions&&<div className="reviewQueue" role="group" aria-label="Expense exceptions across all dates">
-    {Object.entries({bills:'Bills to check',comparisons:'Sheets to compare',pending:'Unconfirmed QRs',unmatched:'QRs to allocate',holds:'Open holds'}).map(([key,label])=>
-     <button key={key} title="Across all dates" onClick={()=>go('Expenses',['pending','unmatched'].includes(key)?'QR payments':'Supervisor expenses')}><span>{label}</span><strong>{exceptions[key]}</strong></button>)}
-   </div>}
-   <div className="quick"><small className="muted">Start something new:</small>{quick.map(([t,w])=><button key={t} className="soft small" onClick={()=>go(...w)}>{t}</button>)}</div></div>
+   {quick.length>0&&<div className="quick"><small className="muted">Start something new:</small>{quick.map(([t,w])=><button key={t} className="textbtn small" onClick={()=>go(...w)}>{t}</button>)}</div>}</div>
  </section>;
 }

@@ -84,6 +84,7 @@ test('Accounts can import an offline WhatsApp QR and receive it as pending',asyn
  const sup=await post('/api/supervisor-expenses/supervisors',{name:'Interakt Browser',pc_name:'PC QA',ulb:'North'});
  const {path}=await post('/api/supervisor-links/'+sup.id,{action:'create'});
  await page.goto('/#Expenses');
+ await page.locator('details.menu>summary').click();
  await page.getByRole('button',{name:'WhatsApp',exact:true}).click();
  const box=page.getByRole('dialog',{name:'WhatsApp'}).or(page.locator('.modal').filter({hasText:'company WhatsApp number'})).first();
  await expect(box).toContainText('Not connected yet');

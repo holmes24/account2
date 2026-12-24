@@ -23,6 +23,7 @@ test('All dates preserves the repeating expense cycle', async ({ page }) => {
   await page.goto('/#Expenses');
   const ulb = page.getByLabel('ULB', {exact:true});
   const supervisor = page.getByLabel('Supervisor for expense cycle', {exact:true});
+  await page.getByText(/^More filters/).click();
   await ulb.selectOption('East ULB');
   await expect(supervisor.locator('option')).toHaveCount(2);
   await supervisor.selectOption({index:1});

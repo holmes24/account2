@@ -64,7 +64,7 @@ Dates show as DD/MM/YYYY and amounts in ₹.
 
 Both ways end in the same comparison. Nothing changes in your record until you press **Save final sheet**.
 
-- **On the link.** When the supervisor opens their expense sheet, the expenses Accounts already have for those dates are filled in. They correct them, add what is missing and send it. **Expenses → Supervisor links → Copy expense sheet** copies a link that opens that sheet directly.
+- **On the link.** When the supervisor opens their expense sheet, the expenses Accounts already have for those dates are filled in. They correct them, add what is missing and send it. **Expenses → Supervisors → Supervisor links → Copy expense sheet** copies a link that opens that sheet directly.
 - **On paper.** Press **Upload hand-filled sheet** (or the supervisor sends **Paper sheet** from the link), then **Check this sheet**. The photo and the lines read from it are shown side by side with your record. Handwriting is often misread, so check every line with the photo and type the ones that could not be read. Then press **Compare with our record**.
 
 When a sheet has lines to check, they are listed in the yellow box at the top of the sheet with the reason, for example petrol claimed for more km than Tracko shows. Nothing is cut by itself.
@@ -75,7 +75,7 @@ Double-click **Start demo.cmd** and open http://localhost:8785. Logins are in `o
 
 ## Supervisor links (sheets, bills and QRs from the phone)
 
-1. **Expenses → Supervisor links → Make link**, then **Copy link** and send it to that supervisor only. No login is needed: the link is the key. **Make new link** stops the old one at once.
+1. **Expenses → Supervisors → Supervisor links → Make link**, then **Copy link** and send it to that supervisor only. No login is needed: the link is the key. **Make new link** stops the old one at once.
 2. The first opening asks **हिंदी** or **English**. Then there are four picture buttons: **Bill**, **Shop QR**, **Wage sheet** and **Expense sheet**. Pressing one opens the camera; they check the photo and press **Send**. A speaker button reads each choice aloud on phones that have a voice. If the internet drops, the photo stays on the screen to send again.
    Under **Or fill it here**, **Wage sheet** and **Expense sheet** open a simple list. **By day**: choose the day and type the amount or plates beside each expense or team. **By expense** or **By team**: choose one and type beside each day. The camera beside an amount adds its bill. It saves while typing; **Check and send** sends it. A new wage sheet comes with worker names filled in: from the supervisor's last sheet for that town, or else from the town's last five wage sheets, its Scanify workers, or bank details. The supervisor can change any name or leave it blank; Accounts then see **Team 3 (name not given)**. Teams without plates are not sent.
    **All options** opens the full pages, where the supervisor can fill an **Expense sheet** or **Wage sheet**, send **bill photos**, a **payment QR**, or a photo/Excel of a **paper sheet**. Typing is saved as they go. They see whether each sheet is with Accounts, approved or paid.

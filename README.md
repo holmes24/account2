@@ -96,7 +96,7 @@ Wage comparison can load saved field-worker XLSX, XLS or CSV files directly from
 
 For optional local language-model extraction, configure `FIELDLEDGER_OLLAMA_MODEL` with an installed model and run Ollama on the same host at port 11434. The worker asks for source-linked draft lines when ordinary extraction yields none. Accounts reviews all draft amounts. Without a configured model, spreadsheet parsing, PDF extraction, OCR and rule-based draft suggestions operate locally.
 
-For **Interakt supervisor submissions**, follow the [mobile and Interakt setup](docs/SUPERVISOR_MOBILE.md). Use the separate field server callback `/interakt` and verified sender mapping under Expenses → Supervisor links. Keep the Accounts server private. Use the latest HTTPS address displayed by the field server, and stop the training tunnel after practice.
+For **Interakt supervisor submissions**, follow the [mobile and Interakt setup](docs/SUPERVISOR_MOBILE.md). Use the separate field server callback `/interakt` and verified sender mapping under Expenses → Supervisors → Supervisor links. Keep the Accounts server private. Use the latest HTTPS address displayed by the field server, and stop the training tunnel after practice.
 
 The following configuration is for the separate Meta document inbox. WhatsApp export upload works without credentials. For live intake, configure an authorized Meta Business number, a reachable HTTPS webhook routed to `/api/whatsapp`, and these server environment variables before starting the service:
 

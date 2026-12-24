@@ -23,7 +23,9 @@ test('find pages and review desktop and phone layouts',async({page})=>{
   await page.setViewportSize({width,height:820});
   for(const title of ['Home','Expenses','Wages','Scanify counts','Advances','Sheets being checked','Approvals','Payments','Reports','Who did what']){
    if(width<800)await page.getByRole('button',{name:'Open navigation'}).click();
-   await page.locator('.shell>aside nav button').filter({hasText:title}).first().click();
+   const item=page.locator('.shell>aside nav button').filter({hasText:title}).first();
+   if(!await item.count())await page.locator('.shell>aside .navmore').click();
+   await item.click();
    await expect(page.locator('.top .crumb b')).toHaveText(title);
    await expect(page.locator('.content').getByText(/^Loading…$/).first()).toBeHidden();
    await expect(page.locator('.shell>aside')).not.toHaveClass(/shown/);
@@ -41,6 +43,9 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  }
  await page.setViewportSize({width:1280,height:820});
  await page.locator('aside nav button').filter({hasText:'Expenses'}).first().click();
+ await page.getByRole('button',{name:'Bill photos',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Photos to check'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Enter bill'})).toHaveCount(0);
  await page.getByRole('button',{name:'Other claims',exact:true}).click();
  await expect(page.locator('.registerFilter').first()).toBeVisible();
  await page.locator('aside nav button').filter({hasText:'Reports'}).first().click();
@@ -64,7 +69,6 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  await expect(page.getByRole('row').filter({hasText:'Sample South'})).toBeVisible();
  await page.locator('aside nav button').filter({hasText:'Approvals'}).first().click();
  const queue=page.locator('section').filter({has:page.getByRole('heading',{name:'Sheets awaiting approval'})}).last();
- await queue.getByLabel('Search table').fill('East');
  await expect(queue.getByRole('row').filter({hasText:'Sample East'})).toBeVisible();
  expect(errors).toEqual([]);
  expect(overflow).toEqual([]);

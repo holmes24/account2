@@ -51,7 +51,7 @@ function Fetch({s,useForComparison}:any){
  return <div className="wb-grid">
  <Section title="Retrieve Scanify data" sub="Fetch property counts for regular and FE workers together. A name ending in FE identifies an FE worker."
   actions={status&&<Pill v={status.state}/>}>
-  {status&&!status.token_configured&&<Note kind="warn">Scanify is not configured. A Signatory can add the token under Integrations. You can still import an Excel export below.</Note>}
+  {status&&!status.token_configured&&<Note kind="warn">Scanify is not configured. A Signatory can add the token under More, Scanify connection. You can still import an Excel export below.</Note>}
   {status&&kind==='property_counts'&&!status.house_configured&&<Note kind="warn">The House Scanify details URL is not configured. Set the House URL in Integrations or import an export.</Note>}
   <div className="fields four">
    <L label="Fetch scope"><select value={scope} onChange={e=>{Scope(e.target.value);A('');U(null);E('-1')}}>
@@ -69,7 +69,7 @@ function Fetch({s,useForComparison}:any){
   <Note>Long date ranges can take several minutes. You can leave this page; the job continues and appears in the history. Overlapping periods are stored as separate snapshots and are never added together.</Note>
   <JobBanner job={job}/>
   <h3 className="mt">Import Excel fallback</h3>
-  <p className="muted">Upload the Scanify export in Document intake first. Columns must use the Scanify names (qrEmpId, qrEmpName, HouseCount …).</p>
+  <p className="muted">Upload the Scanify export under More, Uploaded files first. Columns must use the Scanify names (qrEmpId, qrEmpName, HouseCount …).</p>
   <div className="fields four"><L label="Export file" wide><select value={doc} onChange={e=>D(e.target.value)}><option value="">Select spreadsheet…</option>{sheets.map(d=><option key={d.id} value={d.id}>{d.name} · {ddmmyyyy(d.received)}</option>)}</select></L></div>
   <Busy cls="soft" label="Import as snapshot" disabled={!doc||!app||app==='all'||!from||!to} run={async()=>{const r=await api('scanify/import',{kind,doc:Number(doc),app_id:app,from_date:from,to_date:to});Snap(r.id);if(r.issues?.length)Er(r.issues.length+' rows need review. Open the snapshot to see them.')}}/>
   <ErrorText e={err}/>
@@ -163,6 +163,6 @@ export function Integrations({user}:any){
  </Section>
  <Section title="Import and synchronization history"><DataTable rows={st.jobs} cols={[{key:'id',label:'#',num:true},{key:'kind',label:'Type',render:r=>kinds[r.kind]},{key:'app_id',label:'AppId'},{key:'status',label:'Status',render:r=><Pill v={r.status}/>},{key:'message',label:'Result'},{key:'error',label:'Errors',render:r=>r.error?<small className="warn pre">{r.error.slice(0,400)}</small>:'—'},{key:'created',label:'Requested',render:r=>stamp(r.created)},{key:'requested_name',label:'By'},
   {key:'act',label:'',render:r=>['Failed','Partially failed'].includes(r.status)?<Busy cls="soft small" label="Retry" run={async()=>{await api('scanify/jobs/'+r.id+'/retry',{});load()}}/>:null}]}/></Section>
- <Section title="Other integrations"><div className="kv"><span>Tracko-field</span><b>Not configured. Enter verified kilometres manually and attach the Tracko-field report.</b><span>WhatsApp</span><b>Live intake is not configured unless the WA_* server variables are set. Download files from WhatsApp and upload them in Document intake.</b><span>BeatWiseHouseScanify</span><b>Endpoint, headers and response not supplied. Documented as a future integration only.</b><span>AI extraction</span><b>Local OCR and spreadsheet parsing only. Documents are not sent to external AI providers.</b></div></Section>
+ <Section title="Other integrations"><div className="kv"><span>Tracko-field</span><b>Not configured. Enter verified kilometres manually and attach the Tracko-field report.</b><span>WhatsApp</span><b>Live intake is not configured unless the WA_* server variables are set. Download files from WhatsApp and upload them under More, Uploaded files.</b><span>BeatWiseHouseScanify</span><b>Endpoint, headers and response not supplied. Documented as a future integration only.</b><span>AI extraction</span><b>Local OCR and spreadsheet parsing only. Documents are not sent to external AI providers.</b></div></Section>
  </div>
 }

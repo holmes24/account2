@@ -6,7 +6,8 @@ import {UploadCloud,FileText,Trash2,Plus,CheckCircle2,Download,ExternalLink} fro
 import {api,Field,Modal,Form,dateStr,shortDate,money,badge,Empty} from './lib';
 import {categories as expenseCategories, Identity, LineFields,workflow} from './sheets';
 const opts=(a,l='name')=>a.map(x=>[x.id,x[l]]);
-export function Login({setup,close,finish}:any){return <Modal title={setup?'Set up your workspace':'Sign in to FieldLedger'} sub={setup?'Create the first local authorized signatory account.':'Use your assigned workspace login.'} onClose={close}><Form label={setup?'Create workspace':'Sign in'} cancel={close} onSave={async d=>{await api(setup?'setup':'login',d);await finish()}}>{setup&&<Field full name="name" label="Your name"/>}<Field full name="login" label="Login"/><Field full name="password" label={setup?'Password · at least 10 characters':'Password'} type="password" min={setup?10:undefined}/></Form></Modal>}
+export function LoginForm({setup,close,finish}:any){return <Form label={setup?'Create workspace':'Sign in'} cancel={close} onSave={async d=>{await api(setup?'setup':'login',d);await finish()}}>{setup&&<Field full name="name" label="Your name"/>}<Field full name="login" label="Login"/><Field full name="password" label={setup?'Password · at least 10 characters':'Password'} type="password" min={setup?10:undefined}/></Form>}
+export function Login({setup,close,finish}:any){return <Modal title={setup?'Set up your workspace':'Sign in to FieldLedger'} sub={setup?'Create the first local authorized signatory account.':'Use your assigned workspace login.'} onClose={close}><LoginForm setup={setup} close={close} finish={finish}/></Modal>}
 export function Entry({type,s,close,save}:any){
  const [role,R]=useState('FS'),[pay,P]=useState('Advance issued');
  let people=opts(s.people),ben=opts(s.beneficiaries),docs=opts(s.documents),pcs=opts(s.people.filter(x=>x.role==='PCS'));

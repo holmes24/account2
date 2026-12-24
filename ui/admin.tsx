@@ -132,14 +132,13 @@ export function Reconciliation(){
 
 // ---------------- Dashboard metrics ----------------
 // Tiles someone has to act on: shown in amber when they are not zero.
-const URGENT=['documents','pending_pcs','pending_sign','approved_payable'];
-export function DashboardMetrics({go,range,next,version}:any){
+export function DashboardMetrics({go,range,next,version,dates}:any){
  const [ulb,U]=useState('');
  const path='dashboard?'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
  const [result,err,reload]=useLoad<any>(path,[version]);
  const [search,S]=useState('');
  const header=<header className="wb-head"><h2>Financial overview</h2>
-  <form className="row" onSubmit={e=>{e.preventDefault();U(search.trim())}}>
+  <form className="row gap" onSubmit={e=>{e.preventDefault();U(search.trim())}}>{dates}
    <label>ULB <input placeholder="Exact ULB name" value={search} onChange={e=>S(e.target.value)}/></label>
    <button className="soft small">Apply</button>
    {ulb&&<button type="button" className="soft small" onClick={()=>{S('');U('')}}>Clear {ulb}</button>}
@@ -151,21 +150,19 @@ export function DashboardMetrics({go,range,next,version}:any){
  const hint:any={documents:'Files to check under Uploaded files',unverified_expenses:'Expense claims not yet verified',pending_wage:'Draft or sent wage sheets',pending_pcs:'Wage sheets or rosters a PC must confirm',pending_sign:'Wage sheets, supervisor expense sheets, rosters and cuts waiting for the Signatory',approved_payable:'Approved wages, supervisor expenses and claims still to pay',paid:'Payment register, wages, back-dated plates and supervisor expenses by payment date',advances:'Advances given and not yet adjusted',overdue:'Advances whose bills are late',unallocated:'Company payments not yet matched to a claim',sync_failures:'Scanify fetches that need a retry'};
  const exTarget=(l:string)=>String(l||'').startsWith('wage_comparison')?'Wages':String(l||'').startsWith('payment')?'Advances':'Approvals';
  const balances=d.metrics.filter(m=>m.kind==='money');
- const queue=d.metrics.filter(m=>m.kind!=='money');
- return <>{next(d)}<section className="panel wb-section financeOverview">{header}
- <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])}><span>{m.key==='advances'?'Outstanding claim advances':m.label}</span><strong>{inr(m.value)}</strong><small>{hint[m.key]}</small></button>)}</div>
- <div className="row gap">
-  <a className="soft small" href={'/api/reports/open-balances?format=xlsx&'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb})}><Download size={14}/>Download open balances</a>
-  {Number(d.recovery_due)>0&&<strong>{inr(d.recovery_due)} to recover separately</strong>}
- </div>
+ const params=new URLSearchParams({start:range.from||'',end:range.to||'',ulb});
+ const biggest=Math.max(1,...d.weekly_payments.map(x=>Number(x.amount)));
+ return <>{next(d)}
+ {d.exceptions.length>0&&<section className="panel wb-section"><header className="wb-head"><div><h2>Problems found</h2><p className="muted">Click one to open the page where it is fixed.</p></div></header><div className="wb-body"><ul className="exlist">{d.exceptions.map((x,i)=><li key={i}><button className="linklike" onClick={()=>go(exTarget(x.link))}><Pill v={x.kind}/> {x.text}</button></li>)}</ul></div></section>}
+ <section className="panel wb-section financeOverview">{header}
+ <div className="balanceCards">{balances.map(m=><button key={m.key} onClick={()=>go(target[m.key])} title={hint[m.key]}><span>{m.key==='advances'?'Advances not settled':m.key==='paid'?'Paid':m.label}</span><strong>{inr(m.value)}</strong></button>)}</div>
+ {Number(d.recovery_due)>0&&<p className="wb-note warn"><strong>{inr(d.recovery_due)} to recover separately</strong></p>}
  <div className="paymentInsights">
- <section><h3>Recorded payments by source</h3>
- <a className="soft small" href={'/api/reports/recorded-payments?format=xlsx&'+new URLSearchParams({start:range.from||'',end:range.to||'',ulb})}><Download size={14}/>Download payment details</a>{d.payment_sources?.length?d.payment_sources.map(p=><div className="sourceAmount" key={p.label}><span>{p.label}</span><b>{inr(p.amount)}</b></div>):<p className="muted">No recorded payments in this selection.</p>}</section>
- <section><h3>Weekly payments</h3>{d.weekly_payments.length?d.weekly_payments.map(w=><div className="weekAmount" key={w.week}><time dateTime={w.week}>{ddmmyyyy(w.week)}</time><span aria-hidden="true"><i style={{width:100*Number(w.amount)/Math.max(1,...d.weekly_payments.map(x=>Number(x.amount)))+'%'}}/></span><b>{inr(w.amount)}</b></div>):<p className="muted">No weekly payments in this selection.</p>}</section></div>
- <h3 className="queueHeading">Review queue</h3><div className="kpis">{queue.map(m=><button key={m.key} className={'kpi '+(Number(m.value)>0&&URGENT.includes(m.key)?'urgent':'')} onClick={()=>go(target[m.key])} title={hint[m.key]}><small>{m.label}</small><b>{m.value}</b>{m.amount&&<span>{inr(m.amount)}</span>}</button>)}</div>
- <div className="split2"><div><h3>Exceptions requiring attention</h3>{d.exceptions.length?<ul className="exlist">{d.exceptions.map((x,i)=><li key={i}><button className="linklike" onClick={()=>go(exTarget(x.link))}><Pill v={x.kind}/> {x.text}</button></li>)}</ul>:<p className="muted">No exceptions.</p>}
-  </div>
-  <div><h3>Recent activity</h3><ul className="activity">{d.recent.map((a,i)=><li key={i}><b>{a.event}</b><small>{a.name||'System'} · {recordLabel(a.entity,a.entity_id)} · {stamp(a.time)}</small></li>)}</ul></div></div></section></>
+ <section><h3>Paid, by type</h3>{d.payment_sources?.length?d.payment_sources.map(p=><div className="sourceAmount" key={p.label}><span>{p.label}</span><b>{inr(p.amount)}</b></div>):<p className="muted">No recorded payments in this selection.</p>}</section>
+ <section><h3>Paid, week by week</h3>{d.weekly_payments.length?d.weekly_payments.map(w=><div className="weekAmount" key={w.week}><time dateTime={w.week}>{ddmmyyyy(w.week)}</time><span aria-hidden="true"><i style={{width:100*Number(w.amount)/biggest+'%'}}/></span><b>{inr(w.amount)}</b></div>):<p className="muted">No weekly payments in this selection.</p>}</section></div>
+ <div className="panelfoot"><a className="textbtn small" href={'/api/reports/open-balances?format=xlsx&'+params}><Download size={14}/>Download open balances</a>
+  <a className="textbtn small" href={'/api/reports/recorded-payments?format=xlsx&'+params}><Download size={14}/>Download payment details</a></div></section>
+ {d.recent.length>0&&<details className="panel fold"><summary>Recent activity</summary><ul className="activity">{d.recent.map((a,i)=><li key={i}><b>{a.event}</b><small>{a.name||'System'} · {recordLabel(a.entity,a.entity_id)} · {stamp(a.time)}</small></li>)}</ul></details>}</>
 }
 
 // ---------------- Expense policy check ----------------

@@ -2,7 +2,7 @@
 
 ## Accounts setup
 
-In Expenses → Supervisor links, choose the correct supervisor by ID and ULB. Make a private link. Anyone with that link can act as the supervisor, so share it individually and rotate it if lost. Turning it off also disables WhatsApp intake for that supervisor. Never expose the Accounts port. Serve field_server:app alone behind trusted HTTPS with access logs and request inspection disabled for private paths. Use a stable host and a matching public address in Supervisor links. Avoid public test tunnels with real receipts.
+In Expenses → Supervisors → Supervisor links, choose the correct supervisor by ID and ULB. Make a private link. Anyone with that link can act as the supervisor, so share it individually and rotate it if lost. Turning it off also disables WhatsApp intake for that supervisor. Never expose the Accounts port. Serve field_server:app alone behind trusted HTTPS with access logs and request inspection disabled for private paths. Use a stable host and a matching public address in Supervisor links. Avoid public test tunnels with real receipts.
 
 On a personal phone, open the link in Chrome or Safari and choose Add to Home Screen. This is a mobile web app. Network access is required for uploads, submission and opening the app. Wait for Saved before switching devices. Use only one device at a time.
 

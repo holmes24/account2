@@ -1,0 +1,181 @@
+/* The look of every office screen: loaded last, one set of sizes, colours and spacings.
+   Supervisor phone pages use field.css; printed sheets have their own styles. */
+@media screen{
+:root{--accent:#08756c;--accent-dark:#065d56;--accent-soft:#e3f5f1;--ink:#142940;--soft-ink:#4d6377;--edge:#dce5ee;--well:#f5f8fb;--warn-soft:#fff6e0;--warn:#7d5200}
+.shell .content{font-size:14px}
+/* menu */
+.shell>aside .navsection{letter-spacing:.02em;font-size:11.5px;font-weight:600;text-transform:none;color:#9cb7cf}
+.shell>aside .navmore{color:#cfdeeb}
+.navcount{min-width:22px;text-align:center}
+.shell .crumb .slash,.shell .crumb span{color:#52687c;font-weight:400}
+/* page heading */
+.shell .titleRow{margin-bottom:16px}
+.shell .titleRow h1{font-size:26px;letter-spacing:-.025em}
+.shell .titleRow p{margin-top:4px}
+.shell .content>.titleRow .overviewSwitch{margin:0}
+.overviewSwitch{padding:3px;border-radius:9px}.overviewSwitch button{min-height:34px;padding:6px 13px;border-radius:7px;font-size:13px}
+/* main tabs: a line under the page heading. Smaller choices inside a tab are pills, so the two never look alike */
+.content>.tabs{background:none;border:0;border-bottom:1px solid var(--edge);border-radius:0;padding:0;gap:22px;width:100%;margin-bottom:18px}
+.content>.tabs button,.content>.tabs button.active{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;box-shadow:none;padding:9px 1px 10px;font-size:14px;font-weight:560;color:var(--soft-ink)}
+.content>.tabs button:hover:not(.active){background:none;color:var(--ink);border-bottom-color:#bccbd9}
+.content>.tabs button.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:650}
+.tabcount{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:99px;background:#ffe3b0;color:#6b4400;font-size:11.5px;font-weight:700}
+.subtabs,.content>div .tabs,.dialog .tabs{display:flex;flex-wrap:wrap;gap:6px;background:none;border:0;padding:0;margin:0 0 14px;width:auto}
+.subtabs button,.content>div .tabs button,.dialog .tabs button{background:white;border:1px solid #ccd9e5;border-radius:99px;padding:6px 14px;font-size:13px;font-weight:560;color:#3c5368;box-shadow:none}
+.subtabs button[aria-pressed=true],.content>div .tabs button.active,.dialog .tabs button.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-dark);box-shadow:none}
+/* panels */
+.content>.panel,.wb-grid>.panel{margin-bottom:16px}.content>.panel+.panel{margin-top:0}.wb-grid{gap:0}
+.content .panel{box-shadow:none}
+.content .wb-head{padding:16px 20px 12px;border-bottom:0;align-items:center}
+.content .wb-head h2,.content .panelhead h2{font-size:17px;letter-spacing:-.015em}
+.content .wb-head p{margin-top:3px;color:var(--soft-ink)}
+.content .wb-body{padding:4px 20px 20px}
+.stepno{display:inline-grid;place-items:center;width:24px;height:24px;margin-right:9px;border-radius:50%;background:var(--accent);color:white;font-size:13px}
+.twosteps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.twosteps .fields.six{grid-template-columns:repeat(2,minmax(0,1fr))}.twosteps .panel{margin:0}
+.fold>summary,.content details.morefilters>summary,.billmore>summary{cursor:pointer;color:var(--accent-dark);font-weight:600;font-size:13px}
+.panel.fold>summary{padding:14px 20px;font-size:14px;color:var(--ink)}
+.panel.fold .activity{padding:0 20px 18px}
+.dialog .fold{border-top:1px solid var(--edge);padding:12px 0}.dialog .fold>summary{font-size:14px;color:var(--ink)}.dialog .fold[open]>summary{margin-bottom:10px}
+.panelfoot{display:flex;flex-wrap:wrap;gap:8px 22px;padding:12px 20px;border-top:1px solid var(--edge)}
+.panelfoot a{display:inline-flex;align-items:center;gap:6px}
+/* buttons: one solid button for the main step, outlines for the rest */
+.content :is(.primary,.soft):not(.small),.dialog :is(.primary,.soft):not(.small){min-height:38px;padding:8px 14px;font-size:13.5px}
+.content :is(.primary,.soft).small,.dialog :is(.primary,.soft).small{min-height:32px;padding:5px 11px;font-size:13px}
+.content .soft,.dialog .soft{background:white;border:1px solid #c6d4e1;color:#24405a}
+.content .soft:hover:not(:disabled),.dialog .soft:hover:not(:disabled){background:var(--well);border-color:#9fb5c8}
+.content .soft:is(.selected,[aria-pressed=true]),.dialog .soft[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-dark)}
+.textbtn{color:var(--accent-dark)}
+.menu{position:relative}.menu>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center}.menu>summary::-webkit-details-marker{display:none}
+.menu>summary::after{content:"";width:7px;height:7px;margin:-4px 2px 0 5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.menu>div{position:absolute;right:0;top:calc(100% + 5px);z-index:6;min-width:250px;padding:6px;background:white;border:1px solid var(--edge);border-radius:10px;box-shadow:0 12px 34px #0c22382b}
+.menu>div button{display:flex;align-items:center;gap:9px;width:100%;padding:10px;border:0;border-radius:7px;background:none;text-align:left;font-size:13.5px;color:var(--ink)}
+.menu>div button:hover{background:var(--well)}
+/* boxes to fill in */
+.content .field>span,.dialog .field>span{font-size:12.5px;font-weight:560;color:var(--soft-ink)}
+.filterbar{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;margin-bottom:10px}
+.filterbar .field{flex:1 1 150px;max-width:260px;margin:0}
+.filterbar :is(input:not([type=checkbox]),select){height:38px;width:100%}
+.filterbar>button{min-height:38px!important}
+.stepper{display:flex;align-items:flex-end;gap:6px;flex:0 1 auto}.stepper .field{flex:0 1 144px}
+.stepper .iconbtn{height:38px;width:34px;padding:0;display:grid;place-items:center;border:1px solid #c6d4e1;border-radius:7px;background:white}
+.filterbar .tick{display:flex;gap:7px;align-items:center;height:38px;font-size:13px}
+.morefilters{margin-bottom:10px}.morefilters>.filterbar{margin:12px 0 4px;padding:12px;border-radius:9px;background:var(--well)}
+/* what is waiting */
+.attention{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px;padding:11px 16px;border:1px solid #f2d893;border-radius:10px;background:var(--warn-soft);color:#5f3f00}
+.content .reviewQueue{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:6px 0 12px;padding:0;border:0;background:none}
+.content .reviewQueue button{display:inline-flex;align-items:center;gap:8px;width:auto;min-height:32px;padding:5px 12px;border:1px solid #ccd9e5;border-radius:99px;background:white;color:#3c5368;font-size:13px}
+.content .reviewQueue button strong{font-size:13px;color:inherit}
+.content .reviewQueue button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-dark)}
+.listtotal{margin-left:auto;font-size:13.5px;color:var(--soft-ink)}.listtotal b{color:var(--ink);font-variant-numeric:tabular-nums}
+/* home */
+.nextsteps .todo{list-style:none;margin:0;padding:0;display:block}
+.nextsteps .todo li{display:flex;align-items:center;gap:14px;padding:9px 0;min-height:50px}
+.nextsteps .todo li:first-child{border-top:0}
+.nextsteps .todo li span::before{content:none}
+.nextsteps .todo li .grow{min-width:0}
+.nextsteps .todo li button{flex-shrink:0;margin:0}
+.area{flex:0 0 92px;font-size:12px;font-weight:650;color:var(--soft-ink)}
+.area::before{content:""!important;display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#5f7990}
+.area-expenses::before{background:#0d9488!important}.area-wages::before{background:#3569c6!important}.area-fooding::before{background:#d98a1f!important}.area-pay::before,.area-payments::before{background:#7a4fc0!important}.area-approvals::before{background:#c2410c!important}
+.alldone{padding:18px 0;color:var(--soft-ink)}
+.nextsteps .quick{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin-top:4px}
+.content .balanceCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:4px 20px 18px}
+.content .balanceCards button{display:grid;gap:6px;padding:15px 17px;border:1px solid transparent;border-radius:10px;text-align:left}
+.content .balanceCards strong{font-size:24px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.content .paymentInsights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;padding:16px 20px;border-top:1px solid var(--edge)}
+.paymentInsights h3{font-size:14px;margin:0 0 10px}
+/* tables */
+.content .dt-wrap{border:1px solid var(--edge)}
+.content table.dt td,.content table.dt th{padding-inline:12px}
+.content table.dt td{padding-block:9px;font-size:13px;color:var(--ink)}
+.dt td small{color:var(--soft-ink)}
+.dt-sort svg{opacity:0}.dt-sort:is(:hover,:focus-visible) svg{opacity:.7}
+.pill{font-size:12px;padding:2px 10px}
+/* bill photos */
+.billlist{display:grid;gap:12px}
+.content .billcard{display:grid;grid-template-columns:132px minmax(0,1fr);gap:18px;padding:14px;border:1px solid var(--edge);border-radius:10px;background:white}
+.billcard .billthumb{width:132px;height:150px;padding:0;border:1px solid var(--edge);border-radius:8px;overflow:hidden;background:var(--well)}
+.billcard .billthumb img{width:100%;height:100%;object-fit:cover}
+.billcard .billhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-bottom:10px}
+.billhead .why{flex-basis:100%;font-size:13px;color:var(--warn)}
+.billcard .fields.billfields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;margin:0 0 10px}
+.billcard .billfields .field{margin:0;min-width:0}.billcard .billfields :is(input,select){width:100%;height:38px}
+.billmore{margin-bottom:12px}.billmore .billfields{margin-top:10px!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}
+/* an opened sheet */
+.dialog{border-radius:14px}
+.sheetbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;margin:-4px 0 16px;padding:11px 14px;border-radius:10px;background:var(--well)}
+.sheetbar b{margin-left:4px;font-size:16px;font-variant-numeric:tabular-nums}.sheetbar button{margin-left:auto}
+.sheetmoney{margin-top:22px;scroll-margin-top:80px}
+.auditFilter{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin:18px 0 10px}
+.auditFilter>div{display:flex;flex-wrap:wrap;gap:7px}
+/* sign in */
+.signed-out .top{border:0;background:none}
+.content .signin{max-width:420px;margin:7vh auto;padding:30px 32px;display:block;text-align:left}
+.signin .brandmark{display:grid;place-items:center;width:44px;height:44px;margin-bottom:16px;border-radius:11px}
+.signin h1{font-size:23px;margin:0 0 5px}.signin>p{margin:0 0 18px;color:var(--soft-ink)}
+.signin form footer{padding:14px 0 0;border:0;background:none}.signin form footer button{width:100%;justify-content:center}
+.signin .formbody{display:grid;grid-template-columns:1fr;gap:14px;padding:0}
+}
+@media screen and (max-width:1100px){.twosteps{grid-template-columns:1fr}.billcard .fields.billfields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media screen and (max-width:760px){
+.content>.tabs{flex-wrap:nowrap;overflow-x:auto;gap:20px;margin-inline:-14px;padding-inline:14px;width:auto;scrollbar-width:none}
+.content>.tabs button{flex-shrink:0;padding:11px 1px;font-size:14px}
+.shell .titleRow{display:grid;gap:12px}.shell .titleRow h1{font-size:23px}
+.content .wb-head>.row{width:100%}
+.filterbar .field{flex:1 1 calc(50% - 6px);max-width:none}.stepper{flex:1 1 100%}.stepper .field{flex:1 1 0;min-width:0}
+.filterbar :is(input:not([type=checkbox]),select),.stepper .iconbtn{height:44px}
+.menu>div{right:auto;left:0}
+.listtotal{margin:4px 0;width:100%}
+.content .reviewQueue{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.content .reviewQueue button{flex-shrink:0;min-height:38px}
+.nextsteps .todo li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:12px 0}.nextsteps .todo .area{grid-column:1/-1}
+.content .balanceCards{grid-template-columns:1fr;gap:8px}.content .balanceCards button{display:flex;justify-content:space-between;align-items:center;padding:12px 14px}.content .balanceCards strong{font-size:19px}
+.content .paymentInsights{grid-template-columns:1fr;gap:18px}
+.content .billcard{grid-template-columns:72px minmax(0,1fr);gap:12px}.billcard .billthumb{width:72px;height:92px}
+.billcard .fields.billfields,.billmore .billfields{grid-template-columns:1fr!important}
+.content .summary4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.twosteps .fields.six{grid-template-columns:1fr}
+.sheetbar button{margin-left:0}
+/* lists turn into cards, so nothing is cut off at the side */
+.content .dt-cards{border:0;max-height:none;overflow:visible;background:none}
+.dt-cards thead{display:none}
+.dt-cards table.dt,.dt-cards tbody{display:block}
+.content .dt-cards tr{display:block;margin-bottom:10px;padding:6px 14px;border:1px solid var(--edge);border-radius:10px;background:white}
+.content .dt-cards table.dt td{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:7px 0!important;border-bottom:1px solid #edf2f7;text-align:right;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.content .dt-cards table.dt td:last-child{border-bottom:0}
+.dt-cards td::before{content:attr(data-label);flex:0 0 36%;text-align:left;font-size:12.5px;color:var(--soft-ink);font-weight:400}
+.dt-cards td:not([data-label])::before{content:none}
+.dt-cards td:not([data-label]):empty{display:none!important}
+.content .signin{margin:3vh auto;padding:24px 20px}
+}
+@media screen{
+.content table.dt td :is(small,small.muted){font-size:12px;line-height:1.4}
+.content table.dt td .pill{margin-left:0}
+.content>.tabs~.tabs{border:0;gap:6px;margin:0 0 14px;padding:0}
+.content>.tabs~.tabs button,.content>.tabs~.tabs button.active{background:white;border:1px solid #ccd9e5;border-radius:99px;padding:6px 14px;font-size:13px}
+.content>.tabs~.tabs button.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-dark)}
+.nextsteps .todo li .area{min-width:92px;width:92px}
+.nextsteps .todo li .area::before{width:8px!important;height:8px!important;min-width:0!important;margin:0 8px 0 0!important;background:#5f7990;vertical-align:middle}
+.content label:has(>input[type=checkbox]):not(.menu label){display:inline-flex;flex-direction:row;align-items:center;gap:7px}
+.content .fields>label.row:has(>input[type=checkbox]){align-self:end;height:38px;padding:0!important}
+.content .fields>label.row>input[type=checkbox]{width:16px;height:16px;flex:none;padding:0}
+.titleRow>.row:empty{display:none}
+}
+@media screen and (max-width:760px){
+.content>.tabs~.tabs{margin-inline:0;padding-inline:0}
+.shell .titleRow{gap:10px;margin-bottom:8px}.titleRow>.row{margin-top:0!important}
+.content .wb-head,.content .nextsteps .wb-head{align-items:flex-start}
+.nextsteps .todo li button{width:44px;height:44px;padding:0!important;justify-content:center;font-size:0!important}.nextsteps .todo li button svg{width:18px;height:18px}
+.content .dt-cards table.dt td[data-label]{display:grid;grid-template-columns:34% minmax(0,1fr);justify-items:end;gap:1px 12px}
+.dt-cards td[data-label]>*{grid-column:2}
+.dt-cards td:not([data-label]){flex-wrap:wrap;justify-content:flex-start!important}
+.billcard .billform{display:contents}
+.billcard .billform>*{grid-column:1/-1;margin:0!important}.billcard .billform>.billhead{grid-column:2;align-content:start}
+.billcard .billform>.fields.billfields{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
+@media screen and (max-width:760px){
+.content .reviewQueue{flex-wrap:wrap}
+.dialog .fs-sum,.content .fs-sum{grid-template-columns:repeat(2,minmax(0,1fr))}
+.content .row>input:not([type=checkbox],[type=radio],[type=file],[type=date]){flex:1 1 100%}
+}
+@media screen and (max-width:760px){.dt-cards td[data-label]::before{justify-self:start}}

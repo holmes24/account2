@@ -153,7 +153,7 @@ export function AdvancesSection({canWrite,supervisors,open}:any){
  const [add,A]=useState<any>(null);const [editing,Edit]=useState<any>(null);const [pick,Pk]=useState('');const [stmt,Stmt]=useState<number>(0);const [ret,Ret]=useState<any>(null),[rerr,RE]=useState('');
  const items=list?.items||[];
  const total=items.reduce((t:number,a:any)=>t+Number(a.outstanding||0),0);
- return <Section title="Advances and money paid before the bill" sub="Money given to a supervisor before their sheet: an advance, or an expense paid straight away. Each stays outstanding until it is taken off an expense sheet (Settlement, on the sheet) or returned. Over 7 days unsettled shows as overdue."
+ return <Section title="Advances and money paid before the bill" sub="Money given to a supervisor before their sheet. It stays here until it is taken off a sheet or returned. After 7 days it shows as overdue."
   actions={<span className="row gap"><input list="fs-adv-names" placeholder="Supervisor name" value={pick} onChange={e=>Pk(e.target.value)}/><datalist id="fs-adv-names">{supervisors.map((x:any)=><option key={x.id} value={x.name}>{x.code} · PC {x.pc_name}</option>)}</datalist>
    {(()=>{const who=()=>{const x=supervisors.find((y:any)=>y.name.toLowerCase()===pick.trim().toLowerCase());if(!x)window.alert('Pick a saved field supervisor from the list first.');return x};return <>
    {canWrite&&<button className="soft" onClick={()=>{const x=who();x&&A({...x,kind:'Advance'})}}><Plus size={14}/>Record advance</button>}

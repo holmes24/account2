@@ -115,7 +115,7 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
    <input type="search" aria-label="Search QR inbox" placeholder="Supervisor, ULB, merchant, UPI ID, bank, reference…" value={filters.search} onChange={e=>change({search:e.target.value})}/>
   </div>
   <div className="qri-tools">
-   {[['','All'],['pending','Pending'],['paid','Confirmed'],['unlinked','To allocate']].map(([key,title])=><button key={key} className={filters.status===key?'primary small':'soft small'} onClick={()=>change({status:key})}>{title} {counts?.[key||'total']??'…'}</button>)}
+   {[['','All'],['pending','Pending'],['paid','Confirmed'],['unlinked','To allocate']].map(([key,title])=><button key={key} className="soft small" aria-pressed={filters.status===key} onClick={()=>change({status:key})}>{title} {counts?.[key||'total']??'…'}</button>)}
    {counts&&<b>{field?'Your confirmed total':filters.search.trim()?'Confirmed total for search':'All supervisors'} · {counts.paid} confirmed · {rs(counts.total_paid)}</b>}
    {canWrite&&!field&&(busy||selected.length>0)&&<button className="primary small" aria-busy={busy} disabled={busy} onClick={()=>confirm(selected)}>{busy?'Confirming…':'Confirm selected ('+selected.length+')'}</button>}
   </div>

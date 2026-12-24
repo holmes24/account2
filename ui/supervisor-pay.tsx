@@ -117,18 +117,18 @@ export function PaySupervisors({user,open}:any){
  const set=(k:string)=>(e:any)=>F({...f,[k]:e.target.type==='checkbox'?(e.target.checked?'1':''):e.target.value});
  const c=(k:string)=>counts?.[k]||{count:0,amount:'0'};
  return <div className="wb-grid">
-  <Section title="Supervisor expenses to approve and pay" sub="Approved field supervisor sheets are paid the same way as wages: download one bank payment sheet for the week, pay from it, then upload it with the payment dates filled in.">
+  <Section title="Where the sheets are" sub="To pay one supervisor, open the sheet. To pay everyone together, use the two steps below.">
    <div className="summary4">
     <div><small>Waiting for Signatory approval</small><b>{c('Waiting for approval').count}</b></div>
     <div><small>Approved, not paid</small><b>{c('Unpaid').count}</b><small>{inr(c('Unpaid').amount)} to pay</small></div>
     <div><small>Part paid</small><b>{c('Part paid').count}</b><small>{inr(c('Part paid').amount)} still to pay</small></div>
     <div><small>Fully paid</small><b>{c('Paid').count}</b><small>{inr(c('Paid').amount)}</small></div>
    </div>
-   <p className="muted small" style={{margin:0}}>Open a sheet under <b>Supervisor expenses</b> to send it for approval, approve it, choose the bank account, or record a single payment. Drafts not yet sent: {c('Draft').count}.</p>
+   {c('Draft').count>0&&<p className="muted small" style={{margin:0}}>Drafts not yet sent: {c('Draft').count}.</p>}
   </Section>
-  <WeeklySheet/>
-  <UploadPaid done={(t:string)=>{M(t);refresh()}}/>
-  <Section title="Paid supervisor expenses" sub="Every payment recorded against approved supervisor sheets: date, how it was paid (bank, UPI, cash or cheque), the reference and where the money went."
+  <div className="twosteps"><WeeklySheet/>
+  <UploadPaid done={(t:string)=>{M(t);refresh()}}/></div>
+  <Section title="Paid supervisor expenses" sub="Every payment recorded against approved supervisor sheets."
    actions={<><a className="soft small" href={'/api/supervisor-payments/xlsx?'+q}><Download size={14}/>Download Excel</a><Reload load={refresh}/></>}>
    <div className="fields six">
     <L label="Paid between"><input type="date" value={f.start} onChange={set('start')}/></L>
@@ -157,7 +157,7 @@ function WeeklySheet(){
  const [err,E]=useState('');
  const ready=from&&to&&from<=to;
  const href=`/api/supervisor-payments/bank-sheet?start=${from}&end=${to}&rows=${which}&paid_from=${encodeURIComponent(paidFrom)}&remark=${encodeURIComponent(remark)}`;
- return <Section title="Weekly bank payment sheet" sub="One Excel to pay from: every approved supervisor sheet with its expense period inside these dates, with the supervisor's bank account on the same row.">
+ return <Section step={1} title="Weekly bank payment sheet" sub="Download one Excel with every approved sheet and bank account, and pay from it.">
   <div className="fields six">
    <L label="Expense period from"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
    <L label="to"><input type="date" value={to} onChange={e=>T(e.target.value)}/></L>
@@ -167,7 +167,7 @@ function WeeklySheet(){
   </div>
   <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{e.preventDefault();if(!ready){E('Choose the from and to dates.');return}E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Supervisor-bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
   <ErrorText e={err}/>
-  <p className="muted small">Supervisors without a bank account show in red: choose their account on the sheet first. After paying, enter the payment date in the yellow column. For a part payment, change AMOUNT to what was paid. Then upload the file below.</p>
+  <p className="muted small">Supervisors without a bank account show in red: choose their account on the sheet first. After paying, enter the payment date in the yellow column. For a part payment, change AMOUNT to what was paid. Then upload the file in step 2.</p>
  </Section>;
 }
 
@@ -175,7 +175,7 @@ function UploadPaid({done}:any){
  const [doc,D]=useState<any>(null),[preview,P]=useState<any>(null),[err,E]=useState(''),[busy,B]=useState(false);
  const [paidOn,PO]=useState(today()),[paidFrom,PF]=usePaidFrom();
  const read=async(id:number)=>{E('');P(null);try{P(await api('supervisor-payments/import',{document:id,paid_on:paidOn,paid_from:paidFrom}))}catch(x:any){E(x.message)}};
- return <Section title="Upload the paid bank sheet" sub="After paying, upload the weekly sheet with the payment dates filled in. Every row with a payment date is marked paid in one go; you see the list before anything is saved.">
+ return <Section step={2} title="Upload the paid bank sheet" sub="Fill in the payment dates and upload the same Excel. You see the list before anything is saved.">
   <div className="fields six">
    <L label="Filled bank payment sheet (.xlsx)"><input type="file" accept=".xlsx" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;B(true);try{const fd=new FormData();fd.append('file',file);const r=await api('upload',fd);const id=r.files?.[0]?.id;if(!id)throw Error(r.files?.[0]?.error||'Upload failed.');D({id,name:file.name});await read(id)}catch(x:any){E(x.message)}finally{B(false)}}}/></L>
    <L label="Payment date (if the sheet has none)"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
