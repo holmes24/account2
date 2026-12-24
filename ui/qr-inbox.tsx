@@ -99,6 +99,8 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
   return new Date(Date.parse(value||(direction<0?current.start:current.end))+direction*86400000).toISOString().slice(0,10);
  }
  const total=counts?.[filters.status||'total']||0;
+ const same=(a:any,b:any)=>a.id!==b.id&&a.code===b.code&&a.expense_date===b.expense_date&&(a.vpa?a.vpa===b.vpa:!!a.merchant&&a.merchant===b.merchant);
+ const repeatOf=(r:any)=>items.find((x:any)=>x.paid&&same(r,x))||items.find((x:any)=>x.id<r.id&&!x.paid&&same(r,x));
  return <Section title={field?'Merchant QR':'QR inbox'} sub={field?'Send the QR and expense date. Finance will match the payment to your final expense sheet.':'Record completed payments here or select a pending QR directly in Supervisor expenses or during sheet comparison.'}
    actions={<>{canWrite&&<button className="primary" onClick={()=>U(!upload)}>{upload?'Close upload':'+ Upload QR'}</button>}<button className="soft" onClick={()=>refresh(x=>x+1)}>Refresh</button></>}>
   {upload&&<UploadQr opts={opts} reloadPeople={reloadPeople} done={r=>{M('QR #'+r.id+' received · '+(r.merchant||'Verify merchant from image')+' · pending confirmation');U(false);
@@ -128,12 +130,12 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
     return <tr key={r.id}>
      <td>{field?'#'+r.id:<button className="textbtn" onClick={()=>{E('');view(r)}}>View QR #{r.id}</button>}<small>{ddmmyyyy(r.expense_date)}</small><small>Received {new Date(r.created).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</small></td>
      {!field&&<td>{r.name} · {r.code}<small>{[r.ulb,r.pc].filter(Boolean).join(' · ')}</small></td>}
-     <td>{r.links?.length?[...new Set(r.links.map(l=>l.category))].join(', '):r.paid?(r.available?'Awaiting match':'Linked'):'Pending'}<small>{[r.merchant,r.vpa,r.bank].filter(Boolean).join(' · ')||'Verify image'} {r.suggested?' · QR printed amount '+inr(r.suggested):''}</small>{r.note&&<small><b>{r.note}</b></small>}</td>
+     <td>{r.links?.length?[...new Set(r.links.map(l=>l.category))].join(', '):r.paid?(r.available?'Awaiting match':'Linked'):'Pending'}<small>{[r.merchant,r.vpa,r.bank].filter(Boolean).join(' · ')||'Verify image'} {r.suggested?' · QR printed amount '+inr(r.suggested):''}</small>{r.note&&r.note!=='None'&&<small><b>{r.note}</b></small>}{!r.paid&&repeatOf(r)&&<small className="fs-red">Same shop, supervisor and day as QR #{repeatOf(r).id}{repeatOf(r).paid?' ('+rs(repeatOf(r).paid)+', already recorded)':''}. Check it is not a repeat.</small>}</td>
      <td>{pending?<div className="row gap"><input type="checkbox" aria-label={'Select QR '+r.id} checked={!!entry.selected} onChange={e=>edit(r.id,{selected:e.target.checked})}/>
       <input className="qr-paid" disabled={busy} aria-label={'Paid for QR '+r.id} inputMode="decimal" value={entry.amount||''} placeholder="Amount" onChange={e=>edit(r.id,{amount:e.target.value,selected:!!e.target.value})}
        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const all=Array.from(e.currentTarget.closest('table')!.querySelectorAll<HTMLInputElement>('.qr-paid'));all[all.indexOf(e.currentTarget)+1]?.focus()}}}/></div>:r.paid?rs(r.paid):'—'}</td>
      {!field&&<td>{pending?<input aria-label={'Reference for QR '+r.id} placeholder="Optional" value={entry.reference||''} onChange={e=>edit(r.id,{reference:e.target.value})}/>:r.reference||'—'}</td>}
-     <td>{pending?<div className="row gap"><button disabled={busy||!entry.amount} className="soft small" onClick={()=>confirm([r])}>Confirm</button><button className="textbtn" disabled={busy} onClick={()=>dismiss(r.id)}>Dismiss</button></div>:
+     <td>{pending?<div className="row gap"><button disabled={busy||!entry.amount} className="soft small" title="Records that this QR was paid. No money moves from here." onClick={()=>confirm([r])}>Confirm paid</button><button className="textbtn" disabled={busy} onClick={()=>dismiss(r.id)}>Dismiss</button></div>:
        !r.paid?'Pending':field?'Confirmed':<>{r.available?'Confirmed · '+rs(r.available)+' to allocate':'Linked'} {r.links.map((l,i)=><button key={i} className="textbtn" onClick={()=>open(l.sheet)}>Sheet #{l.sheet} · {rs(l.paise)}</button>)}</>}</td>
     </tr>
    })}</tbody></table></div>}
@@ -141,7 +143,7 @@ export function QrInbox({opts,reloadPeople,canWrite,open,field=false}:any){
    <div className="pad">
     <img className="qri-image" src={'/api/qr-inbox/'+preview.id+'/image'} alt={'Merchant QR for '+preview.name}/>
     {preview.paid?<p>Confirmed {rs(preview.paid)}</p>:<>
-     {preview.note&&<p><b>{preview.note}</b></p>}
+     {preview.note&&preview.note!=='None'&&<p><b>{preview.note}</b></p>}
      <p>{preview.suggested?'QR shows '+inr(preview.suggested)+'. ':''}Check the merchant in your payment app. Confirm here only after the transfer succeeds.</p>
      {canWrite&&<div className="qri-upload">
       <label>Actual paid (₹)<input inputMode="decimal" value={entries[preview.id]?.amount||''} onChange={e=>edit(preview.id,{amount:e.target.value,selected:!!e.target.value})}/></label>

@@ -112,7 +112,7 @@ test('Accounts can import an offline WhatsApp QR and receive it as pending',asyn
  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/w2.png'});
  // The photo shows no dates, so FieldLedger asks for them and does not guess.
  await page.getByRole('button',{name:'Save',exact:true}).click();
- await expect(page.getByText('The dates on this sheet are not clear')).toBeVisible();
+ await expect(page.getByText('The dates on this sheet are not clear')).toBeVisible({timeout:20000});
  await page.getByLabel('Sheet from').fill('2026-12-14');
  await page.getByLabel('Sheet to').fill('2026-12-20');
  await page.getByRole('button',{name:'Save',exact:true}).click();

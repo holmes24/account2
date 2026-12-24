@@ -2,7 +2,7 @@ import {expensePeriod} from './periods';
 import {useStage} from './review-flow';
 import React,{useState} from 'react';
 import {Plus,Download,Send,CheckCircle2,Undo2,XCircle,Upload} from 'lucide-react';
-import {api} from './lib';
+import {api,sum} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 import {BankForm,bankLabel} from './bank';
 import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
@@ -19,7 +19,7 @@ async function cancelPayment(id:number,who:string,amount:any){const reason=windo
 
 function Steps({state,settled}:any){
  const at=state==='Draft'||state==='Rejected'?0:state==='Waiting for approval'?2:state==='Paid'?4:3;
- const names=['Entered','Sent for checking','Checked and approved',settled?'Nothing to pay':'Paid'];
+ const names=['Entered','Sent for checking','Checked and approved',settled?'Nothing to pay':at===4?'Paid':'To be paid'];
  return <ol className="fs-flow">{names.map((n,i)=><li key={n} className={i<at?'done':i===at?'now':''}>{n}</li>)}</ol>;
 }
 
@@ -30,7 +30,8 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
  const rv=useStage('expense',id,s.version);
  const [saved,,reloadSaved]=useLoad<any>('bank-details',[]);
  const [adding,A]=useState(false),[msg,M]=useState(''),[err,E]=useState('');
- const [paidOn,PO]=useState(today()),[paidFrom,PF]=usePaidFrom(),[amount,Am]=useState('');
+ const [paidOn,PO]=useState(today()),[paidFrom,PF]=usePaidFrom(),[typed,Am]=useState<string|null>(null);
+ const amount=typed??String(p.balance??'');
  const [mode,Mo]=useState('Bank transfer'),[paidTo,PT]=useState('');
  const bankMode=mode==='Bank transfer';
  const act=async(action:string,ask?:string,need=false)=>{let note='';if(ask){const t=window.prompt(ask);if(t===null)return;note=t.trim();if(need&&note.length<3){E('Please type the reason.');return}}
@@ -47,10 +48,10 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
  const owes=settled?Number(s.settlement?.excess||0):0;
  const bankLocked=p.status==='Rejected'||fullyPaid||!canWrite;
  const pay=async()=>{
-  const amt=amount.trim()||p.balance;
+  const amt=amount.trim();
   const to=bankMode?p.bank?.name:(paidTo.trim()||s.name);
   if(!window.confirm(`Confirm you checked the signed final expense sheet. Record ${inr(amt)} paid to ${to} by ${mode} on ${ddmmyyyy(paidOn)}${paidFrom?' from '+paidFrom:''}?${Number(amt)<Number(p.balance)?` ${inr(Number(p.balance)-Number(amt))} will still be due.`:''}`))return;
-  await api('supervisor-payments',{signed_sheet:true,paid_on:paidOn,paid_from:paidFrom,mode,paid_to:bankMode?'':paidTo,items:[{sheet:id,amount:amt}]});Am('');PT('');M('Payment recorded.');changed()};
+  await api('supervisor-payments',{signed_sheet:true,paid_on:paidOn,paid_from:paidFrom,mode,paid_to:bankMode?'':paidTo,items:[{sheet:id,amount:amt}]});Am(null);PT('');M('Payment recorded.');changed()};
  return <div className="panel pad fs-paypanel">
   <div className="row gap" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}><h3 style={{margin:0}}>Approval and payment</h3>{settled?<span className={'pill '+(owes>0?'red':'good')}>{owes>0?`Nothing to pay · supervisor owes ${inr(String(owes))}`:'Nothing to pay'}</span>:<StatePill state={p.state}/>}</div>
   <Steps state={p.state} settled={settled}/>
@@ -69,7 +70,7 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
   </>}
   {p.status==='Rejected'&&<><Note kind="warn">Rejected: {p.status_note}</Note>{canWrite&&<Busy cls="soft" label="Return to draft" run={()=>act('Return','Why is this sheet being reopened?',true)}/>}</>}
   {approved&&<>
-   {canWrite&&Number(p.paid)===0&&<button className="soft" onClick={async()=>{try{await act('Return','Why is this approved sheet going back to draft? It will need approval again.',true)}catch(e:any){E(e.message)}}}>Return to draft</button>}
+   {canWrite&&Number(p.paid)===0&&<button className="soft" onClick={async()=>{try{await act('Return','Why is this approved sheet going back to draft? It will need approval again.',true)}catch(e:any){E(e.message)}}}>Cancel approval and return to draft</button>}
    <div className="fs-sum" style={{marginTop:6}}>
     <div><span>Approved</span><b>{inr(p.approved_amount)}</b><small>by {p.approved_by} on {ddmmyyyy(String(p.approved_at||'').slice(0,10))}{p.approve_note?' · '+p.approve_note:''}</small></div>
     <div><span>Paid</span><b>{Number(p.paid)>0?inr(p.paid):'—'}</b><small>{p.payments.filter((x:any)=>!x.reversed).length} payment(s)</small></div>
@@ -93,8 +94,8 @@ export function PayPanel({s,id,user,canWrite,changed,compare}:any){
    <L label="Paid on"><input type="date" value={paidOn} max={today()} onChange={e=>PO(e.target.value)}/></L>
    <L label="Paid from"><input value={paidFrom} onChange={e=>PF(e.target.value)} placeholder={mode==='Cash'?'Office cash':'YES BANK / GPay'}/></L>
    {!bankMode&&<L label={mode==='UPI'?'Paid to (UPI ID or phone)':mode==='Cash'?'Received by':'Cheque in the name of'}><input value={paidTo} onChange={e=>PT(e.target.value)} placeholder={s.name}/></L>}
-   <L label={`Amount paid (to pay ${inr(p.balance)})`}><input value={amount} onChange={e=>Am(e.target.value)} placeholder={String(p.balance)} inputMode="decimal"/></L>
-   <div style={{alignSelf:'end'}}>{bankMode&&!p.bank?<span className="muted small">Choose the bank account above, or pick UPI, Cash or Cheque.</span>:<Busy label={`Mark paid · ${inr(amount.trim()||p.balance)}`} run={pay}/>}</div>
+   <L label={`Amount paid (to pay ${inr(p.balance)})`}><input value={amount} onChange={e=>Am(e.target.value)} inputMode="decimal"/></L>
+   <div style={{alignSelf:'end'}}><Busy label={`Mark ${/^\d+(\.\d{1,2})?$/.test(amount.trim())?inr(amount.trim())+' ':''}paid`} disabled={(bankMode&&!p.bank)||!(Number(amount)>0)} run={pay}/>{bankMode&&!p.bank&&<span className="muted small block">Choose the bank account above first, or pick UPI, Cash or Cheque.</span>}</div>
   </div>}
   {s.bills_awaited>0&&<Note kind="warn">{s.bills_awaited} line{s.bills_awaited===1?' is':'s are'} waiting for a bill. Paying is allowed; file the bill when it comes (Bill photos, or “Bill received” on the line). To keep the money back until then, use “Hold an amount” in Settlement.</Note>}
   {p.payments.length>0&&<div className="dt-wrap"><table className="dt"><thead><tr><th>Paid on</th><th>How paid</th><th>Paid to</th><th>Paid from</th><th className="num">Amount</th><th>Recorded by</th><th></th></tr></thead><tbody>
@@ -152,7 +153,17 @@ export function PaySupervisors({user,open}:any){
   </Section></div>;
 }
 
+/** Says how much the chosen dates cover, and what approved work they leave out. */
+export function InDates({from,to,rows,loaded,show}:any){
+ if(!loaded)return null;
+ const inside=rows.filter((r:any)=>r.from>=from&&r.to<=to),out=rows.filter((r:any)=>!inside.includes(r));
+ const say=(xs:any[])=>`${xs.length} sheet${xs.length===1?'':'s'}, ${inr(sum(xs.map((x:any)=>String(x.amount||'0'))))}`;
+ const first=[from,...out.map((x:any)=>x.from)].sort()[0],last=[to,...out.map((x:any)=>x.to)].sort().slice(-1)[0];
+ return <div className={'wb-note indates'+(out.length?' warn':'')} role="status"><span>Still to pay in these dates: <b>{say(inside)}</b>.{out.length>0&&<> Approved but outside these dates: <b>{say(out)}</b>.</>}</span>{out.length>0&&<button className="soft small" onClick={()=>show(first,last)}>Include {out.length===1?'it':'them'}</button>}</div>;
+}
+
 function WeeklySheet(){
+ const [all]=useLoad<any>('supervisor-expenses?summary=true',[]);
  const [from,F]=useState(()=>expensePeriod(today())[0]),[to,T]=useState(()=>expensePeriod(today())[1]),[which,W]=useState('unpaid'),[paidFrom,PF]=usePaidFrom(),[remark,R]=useState('');
  const [err,E]=useState('');
  const ready=from&&to&&from<=to;
@@ -166,6 +177,7 @@ function WeeklySheet(){
    <L label="Remark on the sheet (optional)"><input value={remark} onChange={e=>R(e.target.value)} placeholder="e.g. FS EXPENSES"/></L>
   </div>
   <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{e.preventDefault();if(!ready){E('Choose the from and to dates.');return}E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Supervisor-bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
+  {ready&&<InDates from={from} to={to} loaded={!!all} rows={(all?.items||[]).filter((x:any)=>['Unpaid','Part paid'].includes(x.state)).map((x:any)=>({from:x.period_start,to:x.period_end,amount:x.balance}))} show={(a:string,b:string)=>{F(a);T(b)}}/>}
   <ErrorText e={err}/>
   <p className="muted small">Supervisors without a bank account show in red: choose their account on the sheet first. After paying, enter the payment date in the yellow column. For a part payment, change AMOUNT to what was paid. Then upload the file in step 2.</p>
  </Section>;

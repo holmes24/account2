@@ -1,7 +1,8 @@
 import {wageWeek} from './periods';
 import React,{useEffect,useState} from 'react';
 import {Plus,Download,Pencil,Trash2,RotateCcw,CheckCircle2,Upload,Undo2} from 'lucide-react';
-import {api} from './lib';
+import {api,sum} from './lib';
+import {InDates} from './supervisor-pay';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,inr,stamp,ddmmyyyy} from './workbench';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const sumAmt=(xs:any[])=>xs.reduce((a,x)=>a+Number(x.amount||0),0);
@@ -24,10 +25,11 @@ function usePayOptions(defaultRemark:string){
 function PeriodSheet(){
  const [from,F]=useState(()=>wageWeek()[0]),[to,T]=useState(()=>wageWeek()[1]),[type,Ty]=useState(''),[which,W]=useState('unpaid');
  const opts=usePayOptions('');
+ const [sheets]=useLoad<any[]>('wage-comparisons?status=',[]),[paid]=useLoad<any>('wage-payments/status',[]);
  const ready=from&&to&&from<=to;
  const href=`/api/bank-sheets?start=${from}&end=${to}&wage_type=${encodeURIComponent(type)}&rows=${which}&${opts.query}`;
  const [err,E]=useState('');
- return <Section title="Weekly bank payment sheet" sub="Includes approved sheets across all ULBs fully within these dates. Use Final wages for signatures and Bank payments to record paid dates.">
+ return <Section title="Weekly bank payment sheet" sub="Approved wage sheets of all ULBs whose work dates are inside these dates. After paying, upload the filled sheet in Paid wages.">
   <div className="fields six">
    <L label="From"><input type="date" value={from} onChange={e=>F(e.target.value)}/></L>
    <L label="To"><input type="date" value={to} onChange={e=>T(e.target.value)}/></L>
@@ -36,6 +38,7 @@ function PeriodSheet(){
    {opts.fields}
   </div>
   <div className="row gap"><a className={'primary'+(ready?'':' disabled')} href={ready?href:undefined} onClick={async e=>{if(!ready){e.preventDefault();E('Choose the from and to dates.');return}e.preventDefault();E('');const r=await fetch(href);if(!r.ok){const b=await r.json().catch(()=>({}));E(b.detail||'Could not prepare the sheet.');return}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Bank-payments-${from}-to-${to}.xlsx`;a.click();URL.revokeObjectURL(a.href)}}><Download size={14}/>Download weekly sheet</a></div>
+  {ready&&<InDates from={from} to={to} rows={(sheets||[]).filter((c:any)=>c.status==='Approved'&&(!type||c.wage_type===type)&&!['Paid','Via claims'].includes(paid?.[c.id]?.state)).map((c:any)=>({from:c.period_from,to:c.period_to,amount:sum([String(paid?.[c.id]?.direct_amount??c.total??0),'-'+String(paid?.[c.id]?.paid_amount||0)])}))} loaded={!!sheets&&!!paid} show={(a:string,b:string)=>{F(a);T(b)}}/>}
   <ErrorText e={err}/>
   <p className="muted small">Approved back-dated plates (Wages → Back-dated plates) are added at the end of the sheet, so one sheet pays both. Workers without a bank account or bank name show in red: add their bank details above first. After paying, enter the payment date in the yellow column, then upload the file under <b>Paid wages</b> to mark them paid.</p>
  </Section>
@@ -184,15 +187,15 @@ export function PayeeBank({c,changed}:any){
    <L label="Paid from"><input value={paidFrom} onChange={e=>PF(e.target.value)} placeholder="YES BANK / GPay"/></L>
    <div style={{alignSelf:'end'}}><Busy label={chosen.length?`Mark ${chosen.length} paid · ₹${sumAmt(chosen).toLocaleString('en-IN')}`:'Mark paid'} run={markPaid}/></div></>}
   </div>}
-  <div className="dt-wrap"><table className="dt"><thead><tr>{approved&&<th style={{width:28}}>{payable.length>0&&<input type="checkbox" aria-label="Select all unpaid" checked={payable.length>0&&chosen.length===payable.length} onChange={e=>Sel(e.target.checked?payable.map(p=>p.id):[])}/>}</th>}<th>Payee</th><th>Worker / Team</th><th className="num">Amount</th><th>Bank details</th><th></th>{approved&&<th>Payment</th>}</tr></thead><tbody>
+  <div className="dt-wrap dt-cards"><table className="dt"><thead><tr>{approved&&<th style={{width:28}}>{payable.length>0&&<input type="checkbox" aria-label="Select all unpaid" checked={payable.length>0&&chosen.length===payable.length} onChange={e=>Sel(e.target.checked?payable.map(p=>p.id):[])}/>}</th>}<th>Payee</th><th>Worker / Team</th><th className="num">Amount</th><th>Bank details</th><th></th>{approved&&<th>Payment</th>}</tr></thead><tbody>
    {(list||[]).map(p=><React.Fragment key={p.id}><tr className={p.payment?'rowpaid':''}>
-    {approved&&<td>{!p.claim&&!p.payment&&p.beneficiary&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
-    <td><b>{p.name}</b>{p.holder&&p.holder!==p.name&&<small className="block muted">Paid to {p.holder}{p.relation?' ('+p.relation+')':''}</small>}</td>
-    <td>{p.label}</td><td className="num">{inr(p.amount)}</td>
-    <td>{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
+    {approved&&<td data-label="Tick when paid">{!p.claim&&!p.payment&&p.beneficiary&&<input type="checkbox" aria-label={'Paid '+p.name} checked={sel.includes(p.id)} onChange={()=>toggle(p.id)}/>}</td>}
+    <td data-label="Payee"><b>{p.name}</b>{p.holder&&p.holder!==p.name&&<small className="block muted">Paid to {p.holder}{p.relation?' ('+p.relation+')':''}</small>}</td>
+    <td data-label="Worker / Team">{p.label}</td><td data-label="Amount" className="num">{inr(p.amount)}</td>
+    <td data-label="Bank details">{closed||p.payment?(p.holder?bankLabel({...p,name:p.payment?p.paid_holder:p.holder,account_no:p.payment?p.paid_account:p.account_no}):'—'):<select value={p.beneficiary||''} onChange={e=>assign(p.id,e.target.value).catch(x=>M(x.message))} aria-label={'Bank details for '+p.name} style={{maxWidth:340,width:'100%'}}>
      <option value="">No bank details</option>{rank(p).map(b=><option key={b.id} value={b.id}>{b.match?'★ ':''}{bankLabel(b)}</option>)}</select>}</td>
     <td>{!closed&&!p.payment&&<button className="soft small" onClick={()=>A(adding?.id===p.id?null:p)}><Plus size={13}/>New</button>}</td>
-    {approved&&<td>{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:p.claim?<strong>Use claim FL-{p.claim}</strong>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
+    {approved&&<td data-label="Payment">{p.payment?<PaidChip x={p} undo={async()=>{try{if(await undoPayment(p.payment,p.name)){PM(`Payment to ${p.name} cancelled.`);await load();changed&&changed()}}catch(x:any){M(x.message)}}}/>:p.claim?<strong>Use claim FL-{p.claim}</strong>:!p.beneficiary?<span className="muted small">Add bank details first</span>:<span>Unpaid</span>}</td>}</tr>
     {adding?.id===p.id&&<tr><td colSpan={7}><BankForm initial={{employee_name:p.name,emp_code:p.book_ref||(p.qr_emp_id?String(p.qr_emp_id):''),ulb:c.ulb,source:c.wage_type==='FE wages'?'FE':'Scanify'}}
      cancel={()=>A(null)} onSaved={async(bid:number)=>{A(null);await reloadSaved();await assign(p.id,bid)}}/></td></tr>}
    </React.Fragment>)}</tbody></table></div>

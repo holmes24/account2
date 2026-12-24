@@ -137,12 +137,12 @@
 .twosteps .fields.six{grid-template-columns:1fr}
 .sheetbar button{margin-left:0}
 /* lists turn into cards, so nothing is cut off at the side */
-.content .dt-cards{border:0;max-height:none;overflow:visible;background:none}
+:is(.content,.dialog) .dt-cards{border:0;max-height:none;overflow:visible;background:none}
 .dt-cards thead{display:none}
 .dt-cards table.dt,.dt-cards tbody{display:block}
-.content .dt-cards tr{display:block;margin-bottom:10px;padding:6px 14px;border:1px solid var(--edge);border-radius:10px;background:white}
-.content .dt-cards table.dt td{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:7px 0!important;border-bottom:1px solid #edf2f7;text-align:right;min-width:0;white-space:normal;overflow-wrap:anywhere}
-.content .dt-cards table.dt td:last-child{border-bottom:0}
+:is(.content,.dialog) .dt-cards tr{display:block;margin-bottom:10px;padding:6px 14px;border:1px solid var(--edge);border-radius:10px;background:white}
+:is(.content,.dialog) .dt-cards table.dt td{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:7px 0!important;border-bottom:1px solid #edf2f7;text-align:right;min-width:0;white-space:normal;overflow-wrap:anywhere}
+:is(.content,.dialog) .dt-cards table.dt td:last-child{border-bottom:0}
 .dt-cards td::before{content:attr(data-label);flex:0 0 36%;text-align:left;font-size:12.5px;color:var(--soft-ink);font-weight:400}
 .dt-cards td:not([data-label])::before{content:none}
 .dt-cards td:not([data-label]):empty{display:none!important}
@@ -166,7 +166,7 @@
 .shell .titleRow{gap:10px;margin-bottom:8px}.titleRow>.row{margin-top:0!important}
 .content .wb-head,.content .nextsteps .wb-head{align-items:flex-start}
 .nextsteps .todo li button{width:44px;height:44px;padding:0!important;justify-content:center;font-size:0!important}.nextsteps .todo li button svg{width:18px;height:18px}
-.content .dt-cards table.dt td[data-label]{display:grid;grid-template-columns:34% minmax(0,1fr);justify-items:end;gap:1px 12px}
+:is(.content,.dialog) .dt-cards table.dt td[data-label]{display:grid;grid-template-columns:34% minmax(0,1fr);justify-items:end;gap:1px 12px}
 .dt-cards td[data-label]>*{grid-column:2}
 .dt-cards td:not([data-label]){flex-wrap:wrap;justify-content:flex-start!important}
 .billcard .billform{display:contents}
@@ -179,3 +179,43 @@
 .content .row>input:not([type=checkbox],[type=radio],[type=file],[type=date]){flex:1 1 100%}
 }
 @media screen and (max-width:760px){.dt-cards td[data-label]::before{justify-self:start}}
+/* 24 Dec review: readable sizes, clear targets, figures under their headings */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media screen{
+.shell>aside :is(.navsection,.profile small,.brand small),.navcount,.tabcount,.shell :is(.pill,.badge),.content table.dt td :is(small,small.muted),.shell table.dt th,.dt-sort,.area,.shell .quickNav button,.dialog small,.content small,.reportnav small,.overviewSwitch button{font-size:13px}
+.shell .quickNav button{font-size:12.5px}
+.reportnav small{letter-spacing:0!important;text-transform:none!important}
+.shell .content{font-size:14.5px}.content table.dt td,.dialog table.dt td{font-size:14px}
+.content .field>span,.dialog .field>span{font-size:13px}
+.shell>aside .navmore{min-height:36px}
+.dt-sort{min-height:26px}
+.morefilters>summary,.billmore>summary,.fold>summary{padding-block:5px}
+.shell input[type=checkbox]{min-width:17px;min-height:17px}
+.shell>aside .profile{position:sticky;bottom:-10px;background:#11253b;z-index:1}
+table.dt th.num .dt-sort{flex-direction:row-reverse}
+.content .dt-cards{max-height:none}
+.fs-sum small{color:#52687c}.fs-sum .fs-pay small{color:#c9d8e6}
+.fs-red{color:#b42318!important}
+.indates{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:12px 0}
+.listsum{margin:12px 2px 0;text-align:right;color:var(--soft-ink)}.listsum b{color:var(--ink);font-size:16px}
+.menu>div a{display:flex;align-items:center;gap:9px;padding:10px;border-radius:7px;font-size:14px;color:var(--ink);text-decoration:none}.menu>div a:hover{background:var(--well)}
+.content .billcard{grid-template-columns:200px minmax(0,1fr)}.billcard .billthumb{width:200px;height:200px}.billcard .billthumb img{object-fit:contain}
+.nextsteps .quick small{line-height:1.25;padding:4px 0}
+.content .wb-head .dateButton select{border:0;background:none;box-shadow:none;outline-offset:2px}
+}
+@media screen and (max-width:760px){
+:is(.content,.dialog) :is(.primary,.soft).small,.content .textbtn,.dialog .textbtn{min-height:44px}
+.shell>aside nav button{min-height:44px}
+.kv{grid-template-columns:110px minmax(0,1fr)}
+.content .billcard{grid-template-columns:96px minmax(0,1fr)}.billcard .billthumb{width:96px;height:120px}
+.dt-cards .fs-who .textbtn{margin-left:auto}
+.dt-cards td>select{width:100%;max-width:100%!important}
+.menu>div{max-width:calc(100vw - 40px)}
+}
+@media screen{
+.content table.dt td,.dialog table.dt td{font-size:13.5px}
+.content table.dt td :is(small,small.muted){font-size:12.5px}
+.shell .brand small{font-size:11.5px!important;white-space:nowrap}
+.shell>aside nav button{gap:9px}
+.dt .linklike,.nowrap{white-space:nowrap}
+}

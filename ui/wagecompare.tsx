@@ -6,6 +6,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {plainDetail} from './plain';
 import {Plus,Trash2,Download,FileText,ArrowLeft} from 'lucide-react';
 import {api} from './lib';
+import {STAGE,stageOf} from './hub';
 import {SnapshotCounts} from './snapshot-counts';
 import {PayeeBank} from './bank';
 import {WageInbox} from './supervisor-links';
@@ -21,7 +22,7 @@ export function WageComparisons({s,user,seed,clearSeed,openId,clearOpenId}:any){
  const [open,O]=useState<any>(seed?{new:true,seed}:null);
  useEffect(()=>{if(seed){setKind(seed.wage_type==='FE wages'?'FE wages':'Regular wages');O({new:true,seed});clearSeed&&clearSeed()}},[seed]);
  useEffect(()=>{if(openId){O({id:openId});clearOpenId&&clearOpenId()}},[openId]);
- const [status,St]=useState('');const [list,,load]=useLoad<any[]>('wage-comparisons?status='+status,[status,open]);const [pay]=useLoad<any>('wage-payments/status',[status,open]);
+ const [status,St]=useState('');const [list,,load]=useLoad<any[]>('wage-comparisons?status='+status,[status,open]);const [pay]=useLoad<any>('wage-payments/status',[status,open]);const [turns]=useLoad<any>('review/waiting',[status,open]);
  if(open?.new||open?.edit)return <Editor kind={kind} s={s} seed={open.seed} existing={open.edit} done={(id?:number)=>O(id?{id}:null)}/>;
  if(open?.id)return <Detail id={open.id} user={user} back={()=>O(null)} edit={(c:any)=>O({edit:c})} openId={(id:number)=>O({id})}/>;
  const fe=kind==='FE wages';
@@ -31,7 +32,7 @@ export function WageComparisons({s,user,seed,clearSeed,openId,clearOpenId}:any){
  {!fe&&kind!=='Scanning'&&['Accounts','Signatory','Auditor'].includes(user?.role)&&<WageInbox canWrite={user?.role!=='Auditor'} openSheet={(id:number)=>O({id})} start={(r:any)=>O({new:true,seed:{ulb_name:r.ulb,from_date:r.period_start,to_date:r.period_end,field_doc:String(r.doc)}})}/>}
  <Section title={kind} sub={fe?'Prepare FE wages directly from Scanify work records.':kind==='Scanning'?'Previously saved scanning wage sheets.':'Compare supervisor counts with Scanify plate counts.'}
   actions={<><select value={status} onChange={e=>St(e.target.value)} aria-label="Status"><option value="">All statuses</option>{['Draft','Submitted','Coordinator confirmed','Approved','Rejected','Revised'].map(x=><option key={x}>{x}</option>)}</select><Reload load={load}/>{kind!=='Scanning'&&<button className="primary" onClick={()=>O({new:true})}><Plus size={15}/>{fe?'New FE wage sheet':'New regular wage sheet'}</button>}</>}>
-  <DataTable key={kind} rows={(list||[]).filter(row=>row.wage_type===kind)} onRow={r=>O({id:r.id})} cols={[{key:'id',label:'Ref',render:r=>'WC-'+String(r.id).padStart(5,'0')},{key:'ulb',label:'ULB'},{key:'period_from',label:'Period',render:(r:any)=>`${ddmmyyyy(r.period_from)} – ${ddmmyyyy(r.period_to)}`},{key:'accounts_source',label:'Accounts source',render:r=>r.accounts_source+(r.snapshot?' #'+r.snapshot:'')},...(fe?[]:[{key:'unique_plates',label:'Unique plates',num:true}]),{key:'workers',label:'Workers',num:true},{key:'total',label:'Proposed wages',money:true},{key:'blocking',label:'Issues',num:true,cls:r=>r.blocking?'warn':''},{key:'status',label:'Status',render:r=><Pill v={r.status}/>},{key:'payment',label:'Payment',render:r=>{const x=pay?.[String(r.id)];if(r.status!=='Approved'||!x)return <span className="muted">—</span>;return <span className={'pill '+(x.state==='Paid'?'good':x.state==='Part paid'?'amber':'grey')}>{x.state}{x.state==='Part paid'?` ${x.paid}/${x.payees}`:''}</span>}}]}/>
+  <DataTable key={kind} rows={(list||[]).filter(row=>row.wage_type===kind)} onRow={r=>O({id:r.id})} cols={[{key:'id',label:'Ref',render:r=><span className="nowrap">WC-{String(r.id).padStart(5,'0')}</span>},{key:'ulb',label:'ULB'},{key:'period_from',label:'Period',render:(r:any)=><span className="nowrap">{ddmmyyyy(r.period_from)}<small>to {ddmmyyyy(r.period_to)}</small></span>},{key:'accounts_source',label:'Accounts source',render:r=>r.accounts_source+(r.snapshot?' #'+r.snapshot:'')},...(fe?[]:[{key:'unique_plates',label:'Unique plates',num:true}]),{key:'workers',label:'Workers',num:true},{key:'total',label:'Proposed wages',money:true},{key:'blocking',label:'Issues',num:true,cls:r=>r.blocking?'warn':''},{key:'status',label:'Status',render:r=>{const at=STAGE[stageOf(turns?.items||[],'wage_comparison',r.id)?.stage];return at?<span className="pill blue">{at}</span>:<Pill v={r.status}/>}},{key:'payment',label:'Payment',render:r=>{const x=pay?.[String(r.id)];if(r.status!=='Approved'||!x)return <span className="muted">—</span>;return <span className={'pill '+(x.state==='Paid'?'good':x.state==='Part paid'?'amber':'grey')}>{x.state}{x.state==='Part paid'?` ${x.paid}/${x.payees}`:''}</span>}}]}/>
  </Section></>
 }
 
@@ -277,11 +278,11 @@ export function ComparisonTable({c,live=false}:any){
  return <Section title="Accepted plate counts and wages" sub={`${c.ulb} · ${ddmmyyyy(c.period_from)} to ${ddmmyyyy(c.period_to)} · ${c.accounts_source}${c.snapshot?' #'+c.snapshot:''}`}>
   <div className="summary4"><div><small>Unique accepted plates</small><b>{c.unique_plates}</b></div><div><small>Workers on sheet</small><b>{c.workers}</b></div><div><small>Proposed wages</small><b>{inr(c.total)}</b></div><div><small>Blocking issues</small><b className={c.blocking?'warn':''}>{c.blocking}</b></div></div>
   {c.blocking>0&&<Note kind="warn">{(c.issues||lines.flatMap(l=>l.issues.map(x=>l.label+': '+x))).slice(0,12).map((x,i)=><span key={i} className="block">{x}</span>)}</Note>}
-  <div className="dt-wrap"><table className="dt compare"><thead><tr><th>Worker / Team</th>{CATS.map(x=><th key={x} className="num">{x.toUpperCase()} accepted</th>)}<th className="num">Total Accepted Plates</th><th className="num">Approved Rate</th><th className="num">Proposed Wage</th><th>Remarks</th></tr></thead>
+  <div className="dt-wrap dt-cards"><table className="dt compare"><thead><tr><th>Worker / Team</th>{CATS.map(x=><th key={x} className="num">{x.toUpperCase()} accepted</th>)}<th className="num">Total Accepted Plates</th><th className="num">Approved Rate</th><th className="num">Proposed Wage</th><th>Remarks</th></tr></thead>
   <tbody>{lines.map((l,i)=><React.Fragment key={i}><tr>
-   <td><b>{l.label}</b><small className="block">{l.role} · {l.basis}</small></td>
-   {CATS.map(x=><td key={x} className="num">{l['accepted_'+x]??'—'}</td>)}
-   <td className="num"><b>{l.accepted_total??'—'}</b></td><td className="num">{[...new Set(l.payees.map(p=>p.rate))].map(r=>'₹'+r).join(' / ')}{l.payees.length>1?' × '+l.payees.length:''}</td><td className="num"><b>{inr(l.proposed)}</b></td><td>{l.remarks||''}</td></tr>
+   <td data-label="Worker / Team"><b>{l.label}</b><small className="block">{l.role} · {l.basis}</small></td>
+   {CATS.map(x=><td key={x} data-label={x.toUpperCase()+' accepted'} className="num">{l['accepted_'+x]??'—'}</td>)}
+   <td data-label="Total plates" className="num"><b>{l.accepted_total??'—'}</b></td><td data-label="Approved rate" className="num">{[...new Set(l.payees.map(p=>p.rate))].map(r=>'₹'+r).join(' / ')}{l.payees.length>1?' × '+l.payees.length:''}</td><td data-label="Proposed wage" className="num"><b>{inr(l.proposed)}</b></td><td data-label={l.remarks?'Remarks':undefined}>{l.remarks||''}</td></tr>
    <tr className="explain"><td colSpan={10}>{l.payees.map(p=><span key={p.name} className="chip">{p.name}: {inr(p.amount)}{Number(p.unrounded)!==Number(p.amount)?` (rounded from ${inr(p.unrounded)})`:''}</span>)}<details><summary>Source counts and calculation</summary><table className="dt"><thead><tr><th>Source</th>{CATS.map(x=><th key={x}>{x.toUpperCase()}</th>)}</tr></thead><tbody>{[['Supervisor','field'],[c.snapshot?'Scanify':'Accounts','acct']].map(([label,key])=><tr key={key}><th>{label}</th>{CATS.map(x=><td key={x}>{l[key+'_'+x]??'—'}</td>)}</tr>)}</tbody></table><ul>{l.explanation.map((e,k)=><li key={k}>{e}</li>)}{l.issues.map((e,k)=><li key={'i'+k} className="warn">{e}</li>)}</ul></details></td></tr></React.Fragment>)}</tbody></table></div>
  </Section>
 }
@@ -297,7 +298,7 @@ function Detail({id,user,back,edit,openId}:any){
   <div className="kv"><span>Submitted</span><b>{c.submitted?`${c.submitted_name} · ${stamp(c.submitted)}`:'—'}</b><span>Coordinator</span><b>{c.pcs?`${c.pcs_name}: ${c.confirmed?`confirmed ${stamp(c.confirmed)} – ${c.confirm_note}`:'awaiting confirmation'}`:'Not required'}</b>
   <span>Signatory approval</span><b>{c.approved?`${c.approved_name} · ${stamp(c.approved)} ${c.approve_note}`:'—'}</b><span>Wage claims</span><b>{c.claims.length?c.claims.map(x=>'FL-'+String(x.id).padStart(5,'0')).join(', '):'None created'}</b>
   {c.revises&&<><span>Revises</span><b>WC-{String(c.revises).padStart(5,'0')}</b></>}{c.closed_reason&&<><span>Closed</span><b>{c.closed_reason}</b></>}</div>
-  <Note>Approval of this sheet is not a payment. Record the actual transfer under Payments after it is made.</Note>
+  <Note>Approval is not payment. After paying, mark the workers paid below, or upload the filled bank sheet in Wages, Paid wages.</Note>
   <div className="row gap wrap">
    {(fin||pcs)&&['Draft','Submitted','Coordinator confirmed','Approved'].includes(c.status)&&<input className="grow" placeholder="Note or reason (required for confirm, return, reject and revise)" value={note} onChange={e=>N(e.target.value)} aria-label="Note"/>}
    {rv?.can.check&&<button className="soft" onClick={()=>edit(c)}>Edit wages during {rv.stage.toLowerCase()}</button>}

@@ -50,16 +50,19 @@ const TONE:any={New:'amber',Used:'good','Sent back':'red'};
 export function WageInbox({start,openSheet,canWrite}:any){
  const [d,err,load]=useLoad<any>('supervisor-submissions/wages',[]);
  const [all,A]=useState(false);
+ const [made]=useLoad<any[]>('wage-comparisons?status=',[d]);
+ const cover=(r:any)=>(made||[]).find((c:any)=>c.wage_type==='Regular wages'&&!['Rejected','Revised'].includes(c.status)&&c.ulb===r.ulb&&c.period_from<=r.period_end&&c.period_to>=r.period_start);
+ const twice=(r:any)=>items.filter((x:any)=>x.state==='New'&&x.code===r.code&&x.ulb===r.ulb&&x.period_start===r.period_start&&x.period_end===r.period_end).length>1;
  const items=d?.items||[],fresh=items.filter((x:any)=>x.state==='New');
  if(!items.length)return err?<ErrorText e={err}/>:null;
  return <Section title="Wage sheets from supervisors" sub="Sent from their phones. Start a wage sheet to compare the plates with Scanify." actions={items.length>fresh.length&&<button className="soft small" aria-expanded={all} onClick={()=>A(!all)}>{all?'Show new only':`Show all (${items.length})`}</button>}>
   <DataTable key={String(all)} search={items.length>8} rows={all?items:fresh} empty="No new wage sheets." cols={[{key:'name',label:'Supervisor',render:(r:any)=><>{r.name}<small>{r.code}{r.pc_name?' · PC '+r.pc_name:''}</small></>},{key:'ulb',label:'ULB',render:(r:any)=>r.ulb||'—'},
    {key:'period_start',label:'Work dates',render:(r:any)=><span className="nowrap">{ddmmyyyy(r.period_start)}<small>to {ddmmyyyy(r.period_end)}</small></span>},
    {key:'total',label:'Plates',num:true,render:(r:any)=>r.source==='form'?<>{r.total}<small>{r.count} team{r.count===1?'':'s'}{r.rate?` · says ₹${r.rate} a plate`:''}</small></>:<small>Read from the {r.source==='photo'?'photo':'Excel file'}</small>},
-   {key:'sent',label:'Sent',render:(r:any)=>stamp(r.sent)},
-   {key:'state',label:'Status',render:(r:any)=><><span className={'pill '+(TONE[r.state]||'grey')}>{r.state==='Used'?'On a wage sheet':r.state}</span>{(r.note||r.remark)&&<small>{r.note||r.remark}</small>}</>},
+   {key:'sent',label:'Sent',render:(r:any)=><span className="nowrap">{stamp(r.sent)}</span>},
+   {key:'state',label:'Status',render:(r:any)=><><span className={'pill '+(TONE[r.state]||'grey')}>{r.state==='Used'?'On a wage sheet':r.state}</span>{(r.note||r.remark)&&<small>{r.note||r.remark}</small>}{r.state==='New'&&twice(r)&&<small className="fs-red">Same dates sent twice</small>}{r.state==='New'&&cover(r)&&<small className="fs-red">WC-{String(cover(r).id).padStart(5,'0')} is already made for this ULB and dates</small>}</>},
    {key:'go',label:'',render:(r:any)=><span className="row gap wrap"><a className="soft small" href={`/api/documents/${r.doc}/original`} target="_blank" rel="noopener">{r.source==='photo'?'See photo':'Excel'}</a>
      {r.comparison&&<button className="soft small" onClick={()=>openSheet(r.comparison)}>Open wage sheet</button>}
-     {canWrite&&r.state==='New'&&<><button className="primary small" onClick={()=>start(r)}>Start wage sheet</button>{r.source==='form'&&<SendBack path={`supervisor-submissions/wages/${r.id}/return`} done={load}/>}<Busy cls="textbtn small" label="Not needed" run={async()=>{await api(`supervisor-submissions/wages/${r.id}/return`,{not_needed:true});await load()}}/></>}</span>}]}/>
+     {canWrite&&r.state==='New'&&<>{cover(r)&&<button className="primary small" onClick={()=>openSheet(cover(r).id)}>Open WC-{String(cover(r).id).padStart(5,'0')}</button>}<button className={(cover(r)?'soft':'primary')+' small'} onClick={()=>start(r)}>Start wage sheet</button>{r.source==='form'&&<SendBack path={`supervisor-submissions/wages/${r.id}/return`} done={load}/>}<Busy cls="textbtn small" label="Not needed" run={async()=>{await api(`supervisor-submissions/wages/${r.id}/return`,{not_needed:true});await load()}}/></>}</span>}]}/>
  </Section>;
 }

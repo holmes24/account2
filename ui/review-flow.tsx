@@ -3,6 +3,7 @@ import {Bell,Check,Download,MessageSquareWarning,Plus,X} from 'lucide-react';
 import {api,Modal} from './lib';
 import {DataTable,useLoad,Section,Note,ErrorText,Busy,Reload,L,ddmmyyyy,inr,Signed} from './workbench';
 import {BankForm,bankLabel} from './bank';
+import {STAGE} from './hub';
 
 /* Checking stages, remarks, notices, the coordinator's view, the review timeline and the wage registers
    (entry books, back-dated plates), from the Dec 2026 process sheet. */
@@ -168,12 +169,15 @@ export function NoticeBell({user,open}:any){
 export function ReviewDesk({user,open}:any){
  const [d,err,load]=useLoad<any>('review/waiting');
  const [sum,Sum]=useState<any>(null);
+ const [money]=useLoad<any>(user&&user.role!=='PCS'?'supervisor-expenses?summary=true':null,[user?.id]);
  if(err)return <ErrorText e={err}/>;
  const pcs=user?.role==='PCS';
- return <Section title={pcs?'Sheets for your review':'Sheets being checked'} sub={pcs?'Wage and expense sheets of your team that are waiting for you. Open one to see it, add a remark or mark your review done.':'Every sheet sent for checking, with the stage it is at and how long it has waited. Each stage should be done within 3 working days.'} actions={<Reload load={load}/>}>
+ const amountOf=(r:any)=>r.entity==='fs_expense_sheet'?money?.items?.find((x:any)=>x.id===r.id)?.net_payable:r.amount;
+ return <Section title={pcs?'Your team’s sheets':'Sheets being checked'} sub={pcs?'Who has each sheet of your team now. The ones marked “Your turn” need you: open it, add a remark or mark your review done.':'Every sheet sent for checking, with the stage it is at and how long it has waited. Each stage should be done within 3 working days.'} actions={<Reload load={load}/>}>
   <DataTable rows={(d?.items||[]).map((r:any)=>({...r,key:r.entity+r.id}))} empty={pcs?'Nothing is waiting for your review.':'No sheet is being checked right now.'} onRow={(r:any)=>pcs?Sum(r):open(r.entity,r.id)}
    cols={[{key:'title',label:'Sheet',render:(r:any)=><><b>{r.title}</b><small className="muted"> {period(r)}</small></>},
-    {key:'stage',label:'Now at',render:(r:any)=><>{r.stage}{r.mine&&<span className="pill blue">Your turn</span>}</>},
+    {key:'stage',label:'Now at',render:(r:any)=><>{STAGE[r.stage]||r.stage}{r.mine&&<> <span className="pill amber">Your turn</span></>}</>},
+    ...(pcs?[]:[{key:'amount',label:'Amount',num:true,render:(r:any)=>inr(amountOf(r))}]),
     {key:'working_days',label:'Waiting',num:true,render:(r:any)=><>{r.working_days} day{r.working_days===1?'':'s'}{r.late&&<span className="pill red">Late</span>}</>},
     {key:'open_remarks',label:'Open remarks',num:true,render:(r:any)=>r.open_remarks?<span className="pill amber">{r.open_remarks}</span>:'—'}]}/>
   {sum&&<SheetSummary entity={sum.entity} id={sum.id} user={user} close={()=>{Sum(null);load()}}/>}

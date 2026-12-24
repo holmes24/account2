@@ -447,7 +447,7 @@ def waiting(db, u):
             or (at == SIGN and u["role"] == "Signatory")
         if at == "Second check" and separate_checker(entity, u) and any(s["stage"] == "First check" and s["person"] == u["id"] for s in done):
             mine = False
-        out.append(dict(entity=entity, id=eid, title=info["title"], who=info["who"], kind=info["kind"], period_from=info["period_from"],
+        out.append(dict(entity=entity, id=eid, amount=info["amount"], title=info["title"], who=info["who"], kind=info["kind"], period_from=info["period_from"],
                         period_to=info["period_to"], stage=at, by=_who_acts(at), coordinator_name=info["coordinator_name"], mine=mine,
                         open_remarks=open_remarks(db, entity, eid), **t))
     return out

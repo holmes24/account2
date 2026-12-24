@@ -20,8 +20,8 @@ export function WhatsAppInbox({close,changed}:any){
    {d&&<>
     {d.attendance&&!d.attendance.problem?<Note kind="good"><b>Reading from attendance.</b> Photos from linked numbers appear here within about a minute.{d.last?` Last one ${stamp(d.last)}.`:''}</Note>:d.connected&&d.address?<Note kind="good"><b>Set up.</b> {d.last?`Last WhatsApp message received ${stamp(d.last)}.`:'No WhatsApp message has come yet. Send one photo from a linked number to check.'}</Note>
      :<Note kind="warn"><b>Not connected yet.</b> Photos do not come by themselves until the company WhatsApp number is connected. You can still add a photo saved from WhatsApp by hand, and it is filed the same way.</Note>}
-    <div className="row gap wrap" role="tablist">{[['messages','Messages'],['numbers','Supervisor numbers'+(missing?` · ${missing} not linked`:'')],...(d.can_set?[['setup','Connection']]:[])].map(([k,text])=>
-     <button key={k} role="tab" aria-selected={tab===k} className={tab===k?'primary small':'soft small'} onClick={()=>T(k)}>{text}</button>)}<Reload load={load}/></div>
+    <div className="row gap wrap"><div className="row gap wrap" role="tablist">{[['messages','Messages'],['numbers','Supervisor numbers'+(missing?` · ${missing} not linked`:'')],...(d.can_set?[['setup','Connection']]:[])].map(([k,text])=>
+     <button key={k} role="tab" aria-selected={tab===k} className={tab===k?'primary small':'soft small'} onClick={()=>T(k)}>{text}</button>)}</div><Reload load={load}/></div>
     {msg&&<p role="status" className="wb-note">{msg}</p>}
     {d.unknown.length>0&&tab!=='setup'&&<Unknown rows={d.unknown} people={d.people} done={done}/>}
     {tab==='messages'&&<Section title="Messages" sub="Newest first. If a photo was read as the wrong thing, press Change." actions={<button className="soft" onClick={()=>Hand(!hand)}><Plus size={15}/>Add a photo by hand</button>}>

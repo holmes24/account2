@@ -90,11 +90,11 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   await page.getByLabel(/^Paid for QR/).fill('30');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Confirm selected (1)'}).click();
-  await expect(page.getByText(/1 awaiting allocation/)).toContainText('₹30.00 confirmed');
+  await expect(page.getByText(/1 awaiting allocation/)).toContainText('₹30 confirmed');
   await page.getByRole('button',{name:'Confirmed 1',exact:true}).click();
   await expect(page.getByText('TEST-UTR-30',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:/Confirm selected/})).toHaveCount(0);
-  await expect(page.getByText('All supervisors · 1 confirmed · ₹30.00')).toBeVisible();
+  await expect(page.getByText('All supervisors · 1 confirmed · ₹30')).toBeVisible();
   async function pending(date){
     const r=await page.request.post('/api/qr-inbox',{multipart:{
       date,token:'test-inline-'+date,supervisor:String((await sheet()).supervisor),
@@ -136,10 +136,10 @@ test('merchant inbox confirms an external payment and allocates a partial amount
   const picker=page.getByLabel('Expense for QR '+result.items[0].id);
   await expect(picker).toBeVisible();
   await picker.selectOption({index:1});
-  await expect(page.getByText('Company QR selected ₹10.00')).toBeVisible();
+  await expect(page.getByText('Company QR selected ₹10')).toBeVisible();
   await page.getByLabel('Actual paid for QR '+atComparison).fill('7');
   await page.getByLabel('Expense for QR '+atComparison).selectOption({index:1});
-  await expect(page.getByText('Company QR selected ₹17.00')).toBeVisible();
+  await expect(page.getByText('Company QR selected ₹17')).toBeVisible();
   await page.getByRole('button',{name:'Save final sheet'}).click();
   await expect(page.getByText('Comparison done.',{exact:false})).toBeVisible();
   expect(Number((await sheet()).settlement.payable)).toBe(8);
@@ -181,7 +181,7 @@ test('linking a pending QR reuses the manual company amount exactly once',async(
   await expect(page.getByLabel(/^Actual paid for QR/)).toHaveCount(0);
   await use.check();
   await expect(page.getByLabel(/^Allocate QR/)).toHaveCount(0);
-  await expect(page.getByText('Company QR ₹40.00 · Expense balance ₹10.00')).toBeVisible();
+  await expect(page.getByText('Company QR ₹40 · Expense balance ₹10')).toBeVisible();
   const apply=page.getByRole('button',{name:'Apply selection'});
   await apply.click();
   await expect(amount).toHaveValue('40');

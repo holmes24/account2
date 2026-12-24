@@ -8,7 +8,7 @@ export async function api(path:string,data?:any){
 }
 export const dateStr=(dt=new Date())=>[dt.getFullYear(),String(dt.getMonth()+1).padStart(2,'0'),String(dt.getDate()).padStart(2,'0')].join('-');
 export function shortDate(d){if(!d)return '—';const m=String(d).slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:String(d)}
-export function money(v){const [a,b]=String(v??'0').split('.');return (a.startsWith('-')?'−₹':'₹')+BigInt(a.replace('-','')||'0').toLocaleString('en-IN')+(b?'.'+b:'')}
+export function money(v){const [a,b]=String(v??'0').split('.');return (a.startsWith('-')?'−₹':'₹')+BigInt(a.replace('-','')||'0').toLocaleString('en-IN')+(Number(b||0)?'.'+b.padEnd(2,'0'):'')}
 export function sum(values){const scale=Math.max(0,...values.map(v=>(String(v).split('.')[1]||'').length));const n=values.reduce((a,v)=>{let [h,f='']=String(v).split('.');return a+BigInt(h+f.padEnd(scale,'0'))},0n);const negative=n<0n;let s=String(negative?-n:n).padStart(scale+1,'0');return (negative?'-':'')+(scale?s.slice(0,-scale)+'.'+s.slice(-scale):s)}
 export const formData=e=>Object.fromEntries(new FormData(e.currentTarget).entries());
 export function Field({label,name,type='text',options,required=true,value,onChange,placeholder,initial,min,full=false,disabled=false}:any){
