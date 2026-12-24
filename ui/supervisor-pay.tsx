@@ -13,7 +13,9 @@ import {PAY_MODES,REF_LABEL} from './supervisor-settlement';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 export const STATE_TONE:any={'Draft':'grey','Waiting for approval':'amber','Unpaid':'blue','Part paid':'amber','Paid':'good','Rejected':'red'};
 export const STATE_LABEL:any={'Draft':'Draft','Waiting for approval':'Waiting for approval','Unpaid':'Approved · not paid','Part paid':'Part paid','Paid':'Paid','Rejected':'Rejected'};
-export const StatePill=({state}:any)=><span className={'pill '+(STATE_TONE[state]||'grey')}>{STATE_LABEL[state]||state}</span>;
+const STEP:any={'Draft':1,'Waiting for approval':2,'Unpaid':3,'Part paid':3,'Paid':4,'Rejected':0};
+/** Where a sheet has got to: entered, checked, approved, paid. */
+export const StatePill=({state}:any)=><span className={'track at'+(STEP[state]??1)+(state==='Rejected'?' stop':'')}><i aria-hidden="true"/><em>{STATE_LABEL[state]||state}</em></span>;
 const usePaidFrom=()=>{const [v,V]=useState(()=>localStorage.getItem('fl-paid-from')||'YES BANK');return [v,(x:string)=>{V(x);localStorage.setItem('fl-paid-from',x)}] as const};
 async function cancelPayment(id:number,who:string,amount:any){const reason=window.prompt(`Cancel the payment of ${inr(amount)} to ${who}? It will show as unpaid again. Enter the reason (for example: returned by bank, wrong account).`);if(reason===null)return false;await api('supervisor-payments/'+id+'/reverse',{reason});return true}
 

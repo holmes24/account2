@@ -5,9 +5,10 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');
- await page.getByRole('button',{name:'Hide sidebar'}).click();
- await expect(page.locator('.shell>aside')).toBeHidden();
- await page.getByRole('button',{name:'Show sidebar'}).click();
+ await page.locator('.shell>aside .navmore').click();
+ await expect(page.locator('.morepages nav')).toBeVisible();
+ await page.locator('.content h1').click();
+ await expect(page.locator('.morepages nav')).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Find a page'})).toBeVisible(); // the shortcut works once the signed-in page is ready
  await page.keyboard.press('Control+k');
  const search=page.getByRole('combobox',{name:'Search pages'});
@@ -21,7 +22,7 @@ test('find pages and review desktop and phone layouts',async({page})=>{
  const overflow=[];
  for(const width of [1280,390]){
   await page.setViewportSize({width,height:820});
-  for(const title of ['Home','Expenses','Wages','Scanify counts','Advances','Sheets being checked','Approvals','Payments','Reports','Who did what']){
+  for(const title of ['Home','Expenses','Wages','Scanify counts','Advances','Checking','Approvals','Payments','Reports','Who did what']){
    if(width<800)await page.getByRole('button',{name:'Open navigation'}).click();
    const item=page.locator('.shell>aside nav button').filter({hasText:title}).first();
    if(!await item.count())await page.locator('.shell>aside .navmore').click();

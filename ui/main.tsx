@@ -25,7 +25,7 @@ import {WageComparisons} from './wagecompare';
 import {BankDetailsPage,PaidWages} from './bank';
 import {RateMaster,AuditLog,ReportCenter,AdvanceRegister,Reconciliation,DashboardMetrics} from './admin';
 import {useLoad} from './workbench';
-import {ApprovalHub,PaymentHub,useWork,workCounts,SupervisorAdvances,NextSteps} from './hub';
+import {ApprovalHub,PaymentHub,useWork,workCounts,SupervisorAdvances,NextSteps,MoneyBoard} from './hub';
 // Worked examples are optional in the operational workspace.
 const SHOW_SAMPLES=false;
 import {GettingStarted} from './guide';
@@ -33,9 +33,9 @@ import {DatabaseZap,Scale,ArrowLeftRight,FileBarChart,BadgeIndianRupee,PlugZap,H
 const nav=[['Overview',LayoutDashboard],['Document inbox',FolderOpen],['Scanify Data',DatabaseZap],['Expenses',ReceiptText],['Wages',UsersRound],['Fooding',Utensils],['Advances',Wallet],['Checking',CheckCheck],['Approvals',ClipboardCheck],['Payments',Banknote],['Reconciliation',ArrowLeftRight],['Reports',ChartNoAxesCombined],['Report centre',FileBarChart],['Workspace setup',Settings2],['Rate master',BadgeIndianRupee],['Integrations',PlugZap],['Audit log',History],['Help',BookOpen]] as const;
 const pick=(...names:string[])=>names.map(n=>nav.find(x=>x[0]===n)!);
 // Menu grouped by job. Pages used now and then sit under "More" (closed unless one of them is open).
-const navGroups:{label:string,items:any[],more?:boolean}[]=[{label:'',items:pick('Overview')},{label:'Daily work',items:pick('Expenses','Wages','Fooding','Advances','Scanify Data')},{label:'Approve and pay',items:pick('Checking','Approvals','Payments')},{label:'Look up',items:pick('Reports','Help')},{label:'More',more:true,items:pick('Document inbox','Audit log','Reconciliation','Workspace setup','Rate master','Integrations')}];
+const navGroups:{label:string,items:any[],more?:boolean}[]=[{label:'',items:pick('Overview','Expenses','Wages','Fooding','Advances','Checking','Approvals','Payments','Reports')},{label:'More',more:true,items:pick('Scanify Data','Document inbox','Audit log','Reconciliation','Workspace setup','Rate master','Integrations','Help')}];
 // Plain names shown on screen; the internal page names (and links) stay the same.
-export const LABEL:any={Overview:'Home',Checking:'Sheets being checked','Scanify Data':'Scanify counts',Reconciliation:'Match payments','Workspace setup':'Team and settings','Rate master':'Expense limits',Integrations:'Scanify connection','Audit log':'Who did what','Document inbox':'Uploaded files'};
+export const LABEL:any={Overview:'Home',Checking:'Checking','Scanify Data':'Scanify counts',Reconciliation:'Match payments','Workspace setup':'Team and settings','Rate master':'Expense limits',Integrations:'Scanify connection','Audit log':'Who did what','Document inbox':'Uploaded files'};
 const label=(p:string)=>LABEL[p]||p;
 // Pages that only some logins can use. They are left out of the menu for everyone else.
 const ACCOUNTS_ONLY=['Scanify Data','Rate master','Integrations'];
@@ -54,6 +54,8 @@ const initialFilters={pc_name:'',fs_name:'',person:'',pcs:'',ulb:'',stage:'',reg
 const hashPage=()=>decodeURIComponent(location.hash.slice(1)).replace(/^Wage comparison$/,'Wages').replace(/^Report centre$/,'Reports');
 const pageNames=nav.map(x=>x[0]);
 let ownHash='';
+/** The mark: a cloth-bound account book tied with thread. */
+const Mark=()=><svg className="mark" viewBox="0 0 40 40" aria-hidden="true"><path className="mark-book" d="M7 5h24a3 3 0 0 1 3 3v24a3 3 0 0 1-3 3H7z"/><path className="mark-page" d="M14 11h15v18H14z"/><path className="mark-line" d="M17 16h9M17 20h9M17 24h5"/><path className="mark-thread" d="M10.500 6v28"/></svg>;
 function initialPage(){
  const page=hashPage(), query=new URLSearchParams(location.search);
  if(page==='Wages'&&query.get('register')==='period')return 'Reports';
@@ -64,7 +66,7 @@ function App(){
  const [wcSeed,SeedWC]=useState<any>(null);
  const [wcOpen,SetWCOpen]=useState<number|null>(null),[fsOpen,SetFSOpen]=useState<number|null>(null);
  const [management,setManagement]=useState(false),[foodWeek,FoodWeek]=useState(mondayOf()),[demo,Demo]=useState(false);
- const [wide,setWide]=useState(false);
+ const wide=false;
  const [more,More]=useState(false),[page,Page]=useState(initialPage),[s,S]=useState<any>(blank),[user,U]=useState(null),[setup,Setup]=useState(true),[ready,Ready]=useState(false),[m,M]=useState<any>(null),[toast,T]=useState(''),[side,Side]=useState(false),[period,P]=useState('All time'),[search,Q]=useState(''),[tab,Tab]=useState(new URLSearchParams(location.search).get('register')==='period'?'Period register':new URLSearchParams(location.search).get('example')==='1'?'Worked example':'All'),[range,R]=useState({from:'',to:''}),[filters,F]=useState(initialFilters);
  const notify=t=>T(t); useEffect(()=>{if(toast){let t=setTimeout(()=>T(''),5500);return()=>clearTimeout(t)}},[toast]);
  const refresh=async()=>{let a=await api('session');Setup(a.setup);Demo(!!a.demo);U(a.user);S(a.user?await api('state'):blank);Ready(true)};
@@ -92,8 +94,8 @@ function App(){
  const counts=workCounts(work);
  const [changes,Changed]=useState(0);
  // A small button menu closes after a choice, or on a click anywhere else.
- useEffect(()=>{const shut=(e:MouseEvent)=>document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach(d=>{if(!(e.target as Element).closest?.('summary')||!d.contains(e.target as Node))d.open=false});
-  document.addEventListener('click',shut);return ()=>document.removeEventListener('click',shut)},[]);
+ useEffect(()=>{const shut=(e:MouseEvent)=>{document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach(d=>{if(!(e.target as Element).closest?.('summary')||!d.contains(e.target as Node))d.open=false});
+   if(!(e.target as Element).closest?.('.morepages'))More(false)};  document.addEventListener('click',shut);return ()=>document.removeEventListener('click',shut)},[]);
  const [waiting]=useLoad<any>(finance?'expense-exceptions':null,[page,tab,s,changes]);
  const expenseWork=['bills','pending','unmatched'].reduce((n,k)=>n+Number(waiting?.[k]||0),0);
  const tabCount:any={'Bill photos':Number(waiting?.bills||0),'QR payments':Number(waiting?.pending||0)+Number(waiting?.unmatched||0)};
@@ -114,11 +116,10 @@ function App(){
  </div>;
  if(manager&&management)return <><div className="titleRow"><div><h1>Management</h1><p>Compare what was paid in two equal periods.</p></div><div className="row">{switcher}</div></div><Management/></>;
  const waitingClaims=claims.filter(c=>['Submitted','Verified','On hold'].includes(c.stage));
- const greeting=new Date().getHours()<12?'Good morning':new Date().getHours()<17?'Good afternoon':'Good evening';
  return <>
- <div className="titleRow"><div><h1>{user?.name?`${greeting}, ${String(user.name).split(' ')[0]}`:'Home'}</h1><p>{new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p></div><div className="row">{switcher}<button className="soft" onClick={upload}><Upload size={16}/>Upload a file</button></div></div>
+ <div className="titleRow"><div><h1>{manager?'Where the money is':'Your work'}</h1><p>{new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p></div><div className="row">{switcher}<button className="soft" onClick={upload}><Upload size={16}/>Upload a file</button></div></div>
  {user?.role==='PCS'&&<ReviewDesk user={user} open={openSheet}/>}
- {manager?<DashboardMetrics go={go} range={{from,to}} next={next} version={s} dates={dateControl}/>:next(null)}
+ {manager?<DashboardMetrics go={go} range={{from,to}} next={next} version={s} dates={dateControl} board={finance&&<MoneyBoard work={work} role={user?.role} go={go}/>}/>:next(null)}
  {waitingClaims.length>0&&<section className="panel"><div className="panelhead"><div><h2>Claims to review</h2><p className="muted">Expense, fooding and advance claims sent for checking.</p></div><button className="textbtn" onClick={()=>go('Approvals')}>Open approvals <ChevronRight size={15}/></button></div>{table(waitingClaims.slice(0,6))}</section>}</>}
  const emptyHint:any={Fooding:'The weekly fooding advance is on the “Weekly list” tab. Press “New fooding claim” for a single meal claim.',Advances:'Press “New request” when someone asks for an advance. Issued advances appear on the next tab.',Approvals:'Claims sent for approval appear here. Wage sheets and supervisor expenses waiting for approval are listed above.',Reports:'This quick register lists claims only. For wages, supervisor expenses and payments use “Reports to download”.',Overview:' '};
  const nomatch=(c)=>[c.title,c.ulb,c.employee_name,names.get(c.person),c.employee_id,c.total_code,c.kind,c.stage].join(' ').toLowerCase().includes(search.toLowerCase());
@@ -171,8 +172,13 @@ function App(){
  const close=()=>M(null);
  const signedIn=async()=>{await refresh();close();if(setup)notify('Workspace created. Add your coordinators and team under More, Team and settings.')};
  const signedOut=ready&&!user&&!sheetPage;
- return <div className={(wide||signedOut?'shell sheet-space':'shell')+(signedOut?' signed-out':'')}>{side&&<button className="scrim" aria-label="Close navigation" onClick={()=>Side(false)}/>}<aside className={side?'shown':''} aria-label="Main navigation"><div className="brand"><div className="brandmark"><Layers3 size={25}/></div><div>FieldLedger<small>Field operations finance</small></div></div>{navGroups.map(group=>{const items=group.items.filter(([n]:any)=>canSee(n,user?.role));const open=!group.more||more||items.some(([n]:any)=>n===page);return <div className="navgroup" key={group.label}>{group.more?<button className="navsection navmore" aria-expanded={open} onClick={()=>More(!more)}>{group.label} {open?'▾':'▸'}</button>:group.label&&<div className="navsection">{group.label}</div>}{open&&<nav aria-label={group.label||'Home'}>{items.map(([n,I]:any)=><button key={n} className={page===n?'active':''} aria-current={page===n?'page':undefined} onClick={()=>go(n)} title={navHelp[n]||''}><I size={18}/><span>{label(n)}</span>{n==='Expenses'&&expenseWork>0&&<small className="navcount" title="Bill photos and QR payments to check">{expenseWork}</small>}{n==='Approvals'&&review.length+counts.approvals>0&&<small className="navcount" title="Claims and sheets waiting for approval">{review.length+counts.approvals}</small>}{n==='Payments'&&counts.payments>0&&<small className="navcount" title="Approved sheets not fully paid">{counts.payments}</small>}</button>)}</nav>}</div>})}<div className="navbottom"><button className="profile" onClick={()=>user?M({type:'account'}):M({type:'login'})}><div className="avatar">{user?user.name.slice(0,2).toUpperCase():'AC'}</div><div><b>{user?.name||'Accounts department'}</b><small>{roleName(user?.role)||(setup?'Set up local workspace':'Sign in to workspace')}</small></div><ChevronRight size={15}/></button></div></aside>
- <main><header className="top"><div className="crumb"><button className="mobile iconbtn" aria-label="Open navigation" onClick={()=>Side(true)}><Menu/></button><button className="iconbtn sidebar-toggle" hidden={signedOut} aria-label={wide?'Show sidebar':'Hide sidebar'} title={wide?'Show sidebar':'Hide sidebar'} onClick={()=>setWide(!wide)}><PanelLeft size={18}/></button>{groupOf(page)&&<><span>{groupOf(page)}</span><span className="slash">/</span></>}<b>{label(page)}</b></div><div className="row">{user&&<PageFinder pages={destinations} go={go}/>}{ready&&!user&&!signedOut&&<button className="textbtn" onClick={()=>M({type:'login'})}>Sign in</button>}{demo&&<b className="demo-label" role="note">Demo data</b>}{user&&<NoticeBell user={user} open={openSheet}/>}</div></header><div className={'content page-'+page.toLowerCase().replace(/\s+/g,'-')}>{!ready?<p>Opening workspace…</p>:signedOut?<section className="panel signin"><div className="brandmark"><Layers3 size={25}/></div><h1>{setup?'Set up FieldLedger':'Sign in to FieldLedger'}</h1><p>{setup?'Create the first Signatory login for this computer.':'Use the login name given to you by Accounts.'}</p><LoginForm setup={setup} finish={signedIn}/>{!setup&&<button className="textbtn small" onClick={()=>go('Wages','Worked example')}>See an example wage sheet</button>}</section>:body()}</div>{finance&&!wide&&!m&&<MobileNavigation page={page} go={go}/>}</main>
+ return <div className={(wide||signedOut?'shell sheet-space':'shell')+(signedOut?' signed-out':'')}>{side&&<button className="scrim" aria-label="Close navigation" onClick={()=>Side(false)}/>}<aside className={side?'shown':''} aria-label="Main navigation">
+  <button className="brand" onClick={()=>go('Overview')} aria-label="FieldLedger, go to Home"><Mark/><span>FieldLedger</span></button>
+  {navGroups.map(group=>{const items=group.items.filter(([n]:any)=>canSee(n,user?.role));const here=group.more&&items.some(([n]:any)=>n===page);const open=!group.more||more;
+   return <div className={'navgroup'+(group.more?' morepages':'')} key={group.label}>{group.more&&<button className={'navmore'+(here?' active':'')} aria-expanded={open} onClick={()=>More(!more)}>{group.label}<ChevronDown size={14}/></button>}
+   {open&&<nav aria-label={group.label||'Main'}>{items.map(([n,I]:any)=><button key={n} className={page===n?'active':''} aria-current={page===n?'page':undefined} onClick={()=>{More(false);go(n)}} title={navHelp[n]||''}><I size={18}/><span>{label(n)}</span>{n==='Expenses'&&expenseWork>0&&<small className="navcount" title="Bill photos and QR payments to check">{expenseWork}</small>}{n==='Approvals'&&review.length+counts.approvals>0&&<small className="navcount" title="Claims and sheets waiting for approval">{review.length+counts.approvals}</small>}{n==='Payments'&&counts.payments>0&&<small className="navcount" title="Approved sheets not fully paid">{counts.payments}</small>}</button>)}</nav>}</div>})}
+  <button className="profile" title={user?user.name+', '+roleName(user.role):'Sign in'} onClick={()=>user?M({type:'account'}):M({type:'login'})}><span className="avatar">{user?user.name.split(' ').map((x:string)=>x[0]).slice(0,2).join('').toUpperCase():'?'}</span><span className="who"><b>{user?.name||'Sign in'}</b><small>{roleName(user?.role)}</small></span></button></aside>
+ <main><header className="top"><div className="crumb"><button className="mobile iconbtn" aria-label="Open navigation" onClick={()=>Side(true)}><Menu/></button><b>{label(page)}</b></div><div className="row">{user&&<PageFinder pages={destinations} go={go}/>}{ready&&!user&&!signedOut&&<button className="textbtn" onClick={()=>M({type:'login'})}>Sign in</button>}{demo&&<b className="demo-label" role="note">Demo data</b>}{user&&<NoticeBell user={user} open={openSheet}/>}</div></header><div className={'content page-'+page.toLowerCase().replace(/\s+/g,'-')}>{!ready?<p>Opening workspace…</p>:signedOut?<div className="cover"><div className="cloth"><Mark/><strong>FieldLedger</strong><p>Every bill, wage and payment from the field, in one account book.</p></div><section className="signin"><h1>{setup?'Set up FieldLedger':'Sign in to FieldLedger'}</h1><p>{setup?'Create the first Signatory login for this computer.':'Use the login name given to you by Accounts.'}</p><LoginForm setup={setup} finish={signedIn}/>{!setup&&<button className="textbtn small" onClick={()=>go('Wages','Worked example')}>See an example wage sheet</button>}</section></div>:body()}</div>{finance&&!wide&&!m&&<MobileNavigation page={page} go={go}/>}</main>
  {toast&&<div className="toast" role="status">{toast}<button onClick={()=>T('')} aria-label="Dismiss"><X size={15}/></button></div>}
  {m?.type==='sheet-summary'&&<SheetSummary entity={m.entity} id={m.id} user={user} close={close}/>}
  {m?.type==='login'&&<Login setup={setup} close={close} finish={signedIn}/>}
