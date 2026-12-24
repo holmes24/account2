@@ -239,7 +239,9 @@ def _without_lines(im):
     return ImageOps.invert(Image.frombytes("L", (w, h), bytes(kept)))
 
 
-_TOTAL_LINE = r"(?im)^[\s|]*(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|[₹¥%&£€$])?\s*" + _NUM + r"[ |/-]*$"
+# Many printed bills put "Payment Mode : Cash" at the start of the total's own line.
+_PAID_BY = r"(?:[\"'“”]?(?:payment\s+mode|mode\s+of\s+payment|paid\s+(?:by|in))\s*[:\-]*\s*(?:cash|card|online)\b[\s|,:]*)?"
+_TOTAL_LINE = r"(?im)^[\s|]*" + _PAID_BY + r"(?:grand\s+)?total(?:\s+amount)?[\s:|=]*(?:inr|rs\.?|[₹¥%&£€$])?\s*" + _NUM + r"[ |/-]*$"
 
 
 def plain_text(raw):

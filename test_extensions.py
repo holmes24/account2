@@ -2755,6 +2755,10 @@ class SupervisorLinks(Base):
                 return self.ok(self.acct.post(f"/api/supervisor-links/import/{sid}", data=dict(caption="Bill"), files={"file": ("r.png", self.picture(n))}))["result"]
         self.assertIn("added to draft", send(181, full))
         self.assertIn("check in Bill photos", send(60, full.replace("39.00", "49.00") + sb.CHECK_AMOUNT))
+        room = "HOTEL DEMO\nDate : 21/03/2026\n1 Room Charge | 1 100.00 100.00\n| SubTotal: 100.00\n\"Payment Mode : Cash Total : 100.00\n"
+        self.assertIn("added to draft", send(230, room), "How it was paid is printed before the total")
+        self.assertIn("check in Bill photos", send(100, room.replace("Cash", "UPI").replace("21/03", "20/03")))
+        self.assertIn("check in Bill photos", send(140, room.replace("Cash", "Cash Advance").replace("21/03", "19/03")))
 
     def test_whatsapp_photos_without_words_are_told_apart(self):
         import field_interakt as wa
